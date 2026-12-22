@@ -156,10 +156,16 @@ class Alerts(
     private val service: Service,
     private val notifier: Notifier,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** PRO면 신고 즉시 알림, 무료면 하루 한 번 모아서 알림 */
+    private val isPro: () -> Boolean = { true },
 ) {
     companion object {
         const val POLL_MONTHS = 2 // 신고기한 30일 → 이번 달 + 지난달만 계속 바뀜
         const val MAX_NOTIFICATIONS = 300
+        /** 무료 버전 모아보기 알림 시각 (KST, 이 시각 이후 첫 확인 때 하루 한 번) */
+        const val DIGEST_HOUR = 9
+        const val DIGEST_NOTI_ID = 9009
+        private const val PENDING = "pendingDigest"
     }
 
     private fun nowIso() = Instant.ofEpochMilli(clock()).toString()
@@ -178,7 +184,10 @@ class Alerts(
     private fun typeSummary(deals: List<Deal>) =
         Molit.TYPES.entries.mapNotNull { (t, l) -> deals.count { it.type == t }.takeIf { it > 0 }?.let { "$l $it" } }.joinToString(" · ")
 
-    private fun notify(sub: JSONObject, title: String, body: String, kind: String, deals: List<Deal> = emptyList(), type: String = sub.getString("type")) {
+    private fun notify(
+        sub: JSONObject, title: String, body: String, kind: String, deals: List<Deal> = emptyList(),
+        type: String = sub.getString("type"), show: Boolean = true,
+    ) {
         val n = JSONObject().put("id", UUID.randomUUID().toString()).put("subscriptionId", sub.getString("id"))
             .put("lawdCd", sub.getString("lawdCd")).put("complexId", sub.getString("complexId")).put("type", type)
             .put("aptNm", sub.optString("aptNm")).put("umdNm", sub.optString("umdNm"))
@@ -190,6 +199,7 @@ class Alerts(
         store.save()
         // 알림을 누르면 그 단지 상세 화면에서 해당 거래로 이동 (NEW 표시)
         val hash = "#/complex/${sub.getString("lawdCd")}/${sub.getString("complexId")}?type=$type&n=${n.getString("id")}"
+        if (!show) return
         // 같은 단지는 휴대폰 알림도 하나로 (새 알림이 이전 알림을 대체)
         notifier.show("${sub.getString("lawdCd")}:${sub.getString("complexId")}".hashCode(), title, body, hash)
     }
@@ -273,11 +283,102 @@ class Alerts(
                 removed++
             }
         }
+        // 무료 모아보기 대기 목록도 정리
+        store.data.optJSONObject(PENDING)?.let { pend ->
+            for (k in pend.keys().asSequence().toList()) if (k !in alive) { pend.remove(k); removed++ }
+        }
         if (removed > 0) store.save()
         return removed
     }
 
-    data class PollResult(val groups: Int, val sent: Int, val errors: List<Pair<String, String>>)
+    /** @param queued 무료 버전에서 모아보기로 미룬 단지 수 */
+    data class PollResult(val groups: Int, val sent: Int, val errors: List<Pair<String, String>>, val queued: Int = 0)
+
+    private fun nowKst() = Instant.ofEpochMilli(clock()).atZone(KST)
+
+    /** 모아보기 대기 중인 단지 수 */
+    fun pendingDigestCount(): Int = store.data.optJSONObject(PENDING)?.length() ?: 0
+
+    /** 무료: 새 거래를 단지별로 대기 목록에 쌓음 (같은 거래는 한 번만) */
+    private fun queueDigest(sub: JSONObject, fresh: List<Deal>, canceled: List<Deal>) {
+        val pend = store.data.optJSONObject(PENDING) ?: JSONObject().also { store.data.put(PENDING, it) }
+        val k = "${sub.getString("lawdCd")}:${sub.getString("complexId")}"
+        val e = pend.optJSONObject(k) ?: JSONObject()
+            .put("sub", JSONObject().put("id", sub.getString("id")).put("lawdCd", sub.getString("lawdCd"))
+                .put("complexId", sub.getString("complexId")).put("aptNm", sub.optString("aptNm"))
+                .put("umdNm", sub.optString("umdNm")).put("type", sub.getString("type")))
+            .put("fresh", JSONObject()).put("canceled", JSONObject()).put("since", nowIso())
+            .also { pend.put(k, it) }
+        for (d in fresh) e.getJSONObject("fresh").put(d.key, d.toJson())
+        for (d in canceled) e.getJSONObject("canceled").put(d.key, d.toJson())
+    }
+
+    /** 오늘 모아보기를 보낼 때인지: 오전 9시 이후이고 오늘 아직 안 보냈으면 */
+    fun digestDue(): Boolean {
+        val now = nowKst()
+        return now.hour >= DIGEST_HOUR && store.data.optString("lastDigestDate") != now.toLocalDate().toString()
+    }
+
+    /**
+     * 모아둔 새 거래를 보냄: 단지별 알림함 기록 + 휴대폰 알림 1개.
+     * @param force true면 시각과 무관하게 (PRO 전환 직후 등)
+     * @return 보낸 단지 수
+     */
+    @Synchronized
+    fun deliverDigest(force: Boolean = false): Int {
+        val pend = store.data.optJSONObject(PENDING) ?: return 0
+        if (pend.length() == 0 || (!force && !digestDue())) return 0
+        val wantCanceled = Prefs.get(store.settings).optBoolean("notiCanceled", true)
+        val alive = store.subscriptions.objects().groupBy({ "${it.getString("lawdCd")}:${it.getString("complexId")}" }, { it.getString("type") })
+        data class Item(val sub: JSONObject, val fresh: List<Deal>, val canceled: List<Deal>)
+        val items = pend.keys().asSequence().toList().mapNotNull { k ->
+            val types = alive[k] ?: return@mapNotNull null
+            val e = pend.getJSONObject(k)
+            fun deals(name: String) = e.getJSONObject(name).let { o -> o.keys().asSequence().map { Deal.fromJson(o.getJSONObject(it)) }.filter { it.type in types }.toList() }
+            Item(e.getJSONObject("sub"), deals("fresh"), if (wantCanceled) deals("canceled") else emptyList())
+                .takeIf { it.fresh.isNotEmpty() || it.canceled.isNotEmpty() }
+        }
+        store.data.remove(PENDING)
+        if (items.isEmpty()) { store.save(); return 0 }
+        store.data.put("lastDigestDate", nowKst().toLocalDate().toString()).put("lastDigestAt", nowIso())
+        if (items.size == 1) {
+            // 단지 하나면 그 단지 알림 그대로 (누르면 해당 거래로 이동)
+            val it = items[0]
+            val all = it.fresh + it.canceled
+            notify(it.sub, title(it.sub.getString("aptNm"), it.fresh, it.canceled), body(all), if (it.fresh.isNotEmpty()) "new" else "canceled", all, sorted(all).first().type)
+            return 1
+        }
+        for (it in items) {
+            val all = it.fresh + it.canceled
+            notify(it.sub, title(it.sub.getString("aptNm"), it.fresh, it.canceled), body(all), if (it.fresh.isNotEmpty()) "new" else "canceled", all, sorted(all).first().type, show = false)
+        }
+        val fresh = items.sumOf { it.fresh.size }
+        val canceled = items.sumOf { it.canceled.size }
+        val head = "📬 오늘의 실거래 소식 · 단지 ${items.size}곳 " +
+            listOfNotNull(fresh.takeIf { it > 0 }?.let { "새 거래 ${it}건" }, canceled.takeIf { it > 0 }?.let { "해제 ${it}건" }).joinToString(" · ")
+        val lines = items.take(5).map { i ->
+            "${i.sub.getString("aptNm")}: " + listOfNotNull(
+                typeSummary(i.fresh).takeIf { it.isNotEmpty() },
+                i.canceled.size.takeIf { it > 0 }?.let { "해제 $it" },
+            ).joinToString(" · ")
+        }.toMutableList()
+        if (items.size > 5) lines.add("외 ${items.size - 5}곳")
+        notifier.show(DIGEST_NOTI_ID, head, lines.joinToString("\n"), "#/alerts")
+        return items.size
+    }
+
+    /** 알림 제목 (건수 중심 / 가격 중심 설정 반영) */
+    private fun title(apt: String, fresh: List<Deal>, canceled: List<Deal>): String {
+        val top = sorted(fresh).firstOrNull()
+        return when {
+            Prefs.get(store.settings).optString("notiTitle") == "price" && top != null ->
+                "🏠 $apt ${Molit.TYPES[top.type]} ${Fmt.price(top)} (${Fmt.area(top.area)}㎡·${top.floor}층)" +
+                    (if (fresh.size + canceled.size > 1) " 외 ${fresh.size + canceled.size - 1}건" else "")
+            fresh.isNotEmpty() && canceled.isNotEmpty() -> "🏠 $apt 새 실거래 ${fresh.size}건 · 해제 ${canceled.size}건"
+            fresh.isNotEmpty() -> "🏠 $apt 새 실거래 ${fresh.size}건 (${typeSummary(fresh)})"
+            else -> "⚠️ $apt 거래 해제 ${canceled.size}건"
+        }
+    }
 
     @Synchronized
     fun poll(): PollResult {
@@ -330,29 +431,29 @@ class Alerts(
             }
         }
         val wantCanceled = Prefs.get(store.settings).optBoolean("notiCanceled", true)
+        val pro = isPro()
+        var queued = 0
         for (b in buckets.values) {
             if (!wantCanceled) b.canceled.clear()
             if (b.fresh.isEmpty() && b.canceled.isEmpty()) continue
-            val apt = b.sub.getString("aptNm")
-            val p = Prefs.get(store.settings)
-            val top = sorted(b.fresh).firstOrNull()
-            val title = when {
-                // 가격 중심: 가장 최근 새 거래의 가격을 제목에
-                p.optString("notiTitle") == "price" && top != null ->
-                    "🏠 $apt ${Molit.TYPES[top.type]} ${Fmt.price(top)} (${Fmt.area(top.area)}㎡·${top.floor}층)" +
-                        (if (b.fresh.size + b.canceled.size > 1) " 외 ${b.fresh.size + b.canceled.size - 1}건" else "")
-                b.fresh.isNotEmpty() && b.canceled.isNotEmpty() -> "🏠 $apt 새 실거래 ${b.fresh.size}건 · 해제 ${b.canceled.size}건"
-                b.fresh.isNotEmpty() -> "🏠 $apt 새 실거래 ${b.fresh.size}건 (${typeSummary(b.fresh)})"
-                else -> "⚠️ $apt 거래 해제 ${b.canceled.size}건"
+            if (!pro) {
+                // 무료: 하루 한 번 모아서 보냄
+                queueDigest(b.sub, b.fresh, b.canceled)
+                queued++
+                continue
             }
+            // PRO: 신고 즉시 알림
             val all = b.fresh + b.canceled
-            notify(b.sub, title, body(all), if (b.fresh.isNotEmpty()) "new" else "canceled", all, sorted(all).first().type)
+            notify(b.sub, title(b.sub.getString("aptNm"), b.fresh, b.canceled), body(all), if (b.fresh.isNotEmpty()) "new" else "canceled", all, sorted(all).first().type)
             sent++
         }
+        if (queued > 0) store.save()
+        // PRO로 바뀌었으면 모아둔 것도 바로, 무료면 오전 9시 이후 하루 한 번
+        sent += deliverDigest(force = pro)
         val keys = store.seen.keys().asSequence().toList()
         for (k in keys) if (k !in groups) store.seen.remove(k)
         store.data.put("lastPollAt", nowIso())
         store.save()
-        return PollResult(groups.size, sent, errors)
+        return PollResult(groups.size, sent, errors, queued)
     }
 }

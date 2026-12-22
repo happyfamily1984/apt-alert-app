@@ -84,10 +84,14 @@ class CoreTest {
         override val appVersion = "test"
     }
     private val regions = File("../../shared/regions.json").readText()
-    private val clock = { ZonedDateTime.of(2026, 11, 12, 10, 0, 0, 0, KST).toInstant().toEpochMilli() }
+    private var now = ZonedDateTime.of(2026, 11, 12, 10, 0, 0, 0, KST)
+    private val clock = { now.toInstant().toEpochMilli() }
+    private val hashes = mutableListOf<String>()
 
-    private fun core(server: FakeServer, dir: File? = null, proxy: String = "", token: String = "", relayOnly: Boolean = false) =
-        Core(dir, null, regions, server.http, { _, t, b, _ -> shown.add(t to b); true }, platform, clock, proxy, token, relayOnly)
+    /** 기존 테스트는 PRO(신고 즉시 알림) 기준. 무료 모아보기는 pro = false 로 따로 확인 */
+    private fun core(server: FakeServer, dir: File? = null, proxy: String = "", token: String = "", relayOnly: Boolean = false, pro: Boolean = true) =
+        Core(dir, null, regions, server.http, { _, t, b, h -> shown.add(t to b); hashes.add(h); true }, platform, clock, proxy, token, relayOnly)
+            .also { if (pro) it.setPro(true) }
 
     private fun call(c: Core, m: String, p: String, body: String = "") = JSONObject(c.api.handle(m, p, body))
 
@@ -187,7 +191,7 @@ class CoreTest {
     @Test fun relayOnlyIgnoresPersonalSettings() {
         val s = FakeServer()
         s.trades += s.item(3, "300,000", 5)
-        val dir = createTempDir()
+        val dir = kotlin.io.path.createTempDirectory().toFile()
         // 예전 버전에서 개인 키·다른 주소를 저장해 둔 상태
         core(s, dir).let { call(it, "POST", "/api/settings", """{"serviceKey":"good","proxyUrl":"https://old.test"}""") }
         val c = core(s, dir, proxy = "https://proxy.test", token = "tok", relayOnly = true)
@@ -258,7 +262,7 @@ class CoreTest {
         val s = FakeServer()
         s.trades += s.item(3, "300,000", 5)
         var now = clock()
-        val c = Core(null, null, regions, s.http, { _, t, b, _ -> shown.add(t to b); true }, platform, { now })
+        val c = Core(null, null, regions, s.http, { _, t, b, _ -> shown.add(t to b); true }, platform, { now }).also { it.setPro(true) }
         // 구독이 없으면 실행 안 함
         assertEquals(null, c.runAutoPoll("alarm"))
         call(c, "POST", "/api/settings", """{"serviceKey":"good"}""")
@@ -313,8 +317,8 @@ class CoreTest {
         val s = FakeServer()
         s.trades += s.item(3, "300,000", 5)
         var now = clock()
-        val dir = createTempDir()
-        val c = Core(null, dir, regions, s.http, { _, t, b, _ -> shown.add(t to b); true }, platform, { now })
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val c = Core(null, dir, regions, s.http, { _, t, b, _ -> shown.add(t to b); true }, platform, { now }).also { it.setPro(true) }
         call(c, "POST", "/api/settings", """{"serviceKey":"good"}""")
         val first = call(c, "GET", "/api/regions/11650/complexes").getJSONObject("data")
         assertFalse(first.getBoolean("stale"))
@@ -389,7 +393,7 @@ class CoreTest {
     }
 
     @Test fun persistsToDisk() {
-        val dir = createTempDir()
+        val dir = kotlin.io.path.createTempDirectory().toFile()
         val s = FakeServer()
         val c1 = core(s, dir)
         call(c1, "POST", "/api/settings", """{"serviceKey":"good","pollIntervalMinutes":60}""")
@@ -398,5 +402,116 @@ class CoreTest {
         assertTrue(st.getBoolean("serviceKeySet"))
         assertEquals(60, st.getInt("pollIntervalMinutes"))
         dir.deleteRecursively()
+    }
+
+    // ----- 무료: 하루 한 번 모아서 / PRO: 신고 즉시 -----
+    private fun subscribed(s: FakeServer, pro: Boolean, types: List<String> = listOf("trade")): Pair<Core, String> {
+        val c = core(s, pro = pro)
+        call(c, "POST", "/api/settings", """{"serviceKey":"good"}""")
+        val id = call(c, "GET", "/api/regions/11650/complexes").getJSONObject("data").getJSONArray("complexes").getJSONObject(0).getString("id")
+        for (t in types) call(c, "POST", "/api/subscriptions", """{"lawdCd":"11650","complexId":"$id","type":"$t"}""")
+        shown.clear(); hashes.clear()
+        return c to id
+    }
+
+    @Test fun freeTierQueuesAndSendsDailyDigest() {
+        val s = FakeServer()
+        s.trades += s.item(3, "300,000", 5)
+        now = ZonedDateTime.of(2026, 11, 12, 7, 0, 0, 0, KST) // 오전 7시: 아직 모아보기 시각 전
+        val (c, _) = subscribed(s, pro = false, types = listOf("trade", "jeonse"))
+        assertFalse(call(c, "GET", "/api/config").getJSONObject("data").getBoolean("pro"))
+        val inbox0 = call(c, "GET", "/api/notifications").getJSONObject("data").getJSONArray("notifications").length()
+
+        // 새 거래가 신고돼도 바로 알리지 않고 모아 둠
+        s.trades += s.item(10, "310,000", 9)
+        var r = call(c, "POST", "/api/admin/poll").getJSONObject("data")
+        assertEquals(0, r.getInt("notificationsSent"))
+        assertEquals(1, r.getInt("queued"))
+        assertTrue(shown.isEmpty())
+        assertEquals(inbox0, call(c, "GET", "/api/notifications").getJSONObject("data").getJSONArray("notifications").length())
+
+        // 같은 날 더 신고된 거래도 같은 단지로 합쳐짐
+        now = now.plusHours(1)
+        s.rents += s.rent(11, "150,000", "0", 3)
+        call(c, "POST", "/api/admin/poll")
+        assertEquals(1, call(c, "GET", "/api/config").getJSONObject("data").getInt("pendingDigest"))
+        assertTrue(shown.isEmpty())
+
+        // 오전 9시 이후 첫 확인 → 하루 한 번 합쳐서 발송
+        now = ZonedDateTime.of(2026, 11, 12, 9, 5, 0, 0, KST)
+        r = call(c, "POST", "/api/admin/poll").getJSONObject("data")
+        assertEquals(1, r.getInt("notificationsSent"))
+        assertEquals(1, shown.size)
+        assertTrue(shown[0].first, shown[0].first.contains("새 실거래 2건") && shown[0].first.contains("매매 1 · 전세 1"))
+        val n = call(c, "GET", "/api/notifications").getJSONObject("data").getJSONArray("notifications").getJSONObject(0)
+        assertEquals(2, n.getJSONArray("deals").length())
+        assertEquals(0, call(c, "GET", "/api/config").getJSONObject("data").getInt("pendingDigest"))
+
+        // 같은 날 또 신고되면 다음 날 오전 9시까지 모아 둠
+        now = now.plusHours(3)
+        s.trades += s.item(12, "320,000", 2)
+        r = call(c, "POST", "/api/admin/poll").getJSONObject("data")
+        assertEquals(0, r.getInt("notificationsSent"))
+        assertEquals(1, r.getInt("queued"))
+        now = ZonedDateTime.of(2026, 11, 13, 9, 30, 0, 0, KST)
+        call(c, "POST", "/api/admin/poll")
+        assertEquals(2, shown.size)
+        assertTrue(shown[1].first.contains("새 실거래 1건"))
+    }
+
+    @Test fun digestCombinesComplexesIntoOnePhoneNotification() {
+        val s = FakeServer()
+        s.trades += s.item(3, "300,000", 5)
+        s.trades += "<item><aptNm>다른 아파트</aptNm><umdNm>반포동</umdNm><jibun>2</jibun><buildYear>2010</buildYear><dealYear>2026</dealYear><dealMonth>11</dealMonth><dealDay>4</dealDay><dealAmount>200,000</dealAmount><excluUseAr>59.9</excluUseAr><floor>3</floor><cdealType></cdealType></item>"
+        now = ZonedDateTime.of(2026, 11, 12, 6, 0, 0, 0, KST)
+        val c = core(s, pro = false)
+        call(c, "POST", "/api/settings", """{"serviceKey":"good"}""")
+        val ids = call(c, "GET", "/api/regions/11650/complexes").getJSONObject("data").getJSONArray("complexes").objects().map { it.getString("id") }
+        assertEquals(2, ids.size)
+        for (id in ids) call(c, "POST", "/api/subscriptions", """{"lawdCd":"11650","complexId":"$id","type":"trade"}""")
+        shown.clear(); hashes.clear()
+        s.trades += s.item(10, "310,000", 9)
+        s.trades += "<item><aptNm>다른 아파트</aptNm><umdNm>반포동</umdNm><jibun>2</jibun><buildYear>2010</buildYear><dealYear>2026</dealYear><dealMonth>11</dealMonth><dealDay>11</dealDay><dealAmount>210,000</dealAmount><excluUseAr>59.9</excluUseAr><floor>8</floor><cdealType></cdealType></item>"
+        call(c, "POST", "/api/admin/poll")
+        assertTrue(shown.isEmpty())
+        now = now.withHour(10)
+        call(c, "POST", "/api/admin/poll")
+        assertEquals(1, shown.size)
+        assertTrue(shown[0].first, shown[0].first.contains("오늘의 실거래 소식") && shown[0].first.contains("단지 2곳"))
+        assertTrue(shown[0].second.contains("테스트 아파트: 매매 1") && shown[0].second.contains("다른 아파트: 매매 1"))
+        assertEquals("#/alerts", hashes[0])
+        // 알림함에는 단지별로 각각 기록
+        val list = call(c, "GET", "/api/notifications").getJSONObject("data").getJSONArray("notifications").objects()
+        assertEquals(2, list.count { it.getString("kind") == "new" })
+    }
+
+    @Test fun upgradingToProSendsQueuedAndThenNotifiesInstantly() {
+        val s = FakeServer()
+        s.trades += s.item(3, "300,000", 5)
+        now = ZonedDateTime.of(2026, 11, 12, 7, 0, 0, 0, KST)
+        val (c, _) = subscribed(s, pro = false)
+        s.trades += s.item(10, "310,000", 9)
+        call(c, "POST", "/api/admin/poll")
+        assertTrue(shown.isEmpty())
+        // 결제 확인 → 모아둔 알림 바로 발송
+        assertTrue(c.setPro(true))
+        assertEquals(1, shown.size)
+        assertFalse(c.setPro(true)) // 그대로면 변화 없음
+        // 이후로는 오전 9시 전이라도 신고 즉시
+        s.trades += s.item(11, "320,000", 2)
+        assertEquals(1, call(c, "POST", "/api/admin/poll").getJSONObject("data").getInt("notificationsSent"))
+        assertEquals(2, shown.size)
+    }
+
+    @Test fun unsubscribingDropsQueuedDigest() {
+        val s = FakeServer()
+        s.trades += s.item(3, "300,000", 5)
+        now = ZonedDateTime.of(2026, 11, 12, 7, 0, 0, 0, KST)
+        val (c, _) = subscribed(s, pro = false)
+        s.trades += s.item(10, "310,000", 9)
+        call(c, "POST", "/api/admin/poll")
+        val sub = call(c, "GET", "/api/subscriptions").getJSONArray("data").getJSONObject(0).getString("id")
+        call(c, "DELETE", "/api/subscriptions/$sub")
+        assertEquals(0, call(c, "GET", "/api/config").getJSONObject("data").getInt("pendingDigest"))
     }
 }

@@ -116,3 +116,18 @@ test('국토부 서버 장애: 재시도, 실패 시 안내 문구, 받아 둔 �
     assert.equal(r3.headers.get('X-Cache'), 'STALE');
   } finally { Date.now = realNow; }
 });
+
+test('개인정보처리방침: 광고·결제 안내 포함', async () => {
+  const html = await (await worker.fetch(req('/privacy'), {}, ctx)).text();
+  assert.match(html, /Google AdMob/);
+  assert.match(html, /광고 ID/);
+  assert.match(html, /Google Play 결제/);
+  assert.match(html, /11\. 문의/);
+});
+
+test('app-ads.txt: 게시자 ID 설정 시에만 응답', async () => {
+  assert.equal((await worker.fetch(req('/app-ads.txt'), {}, ctx)).status, 404);
+  const r = await worker.fetch(req('/app-ads.txt'), { ADMOB_PUB_ID: 'ca-app-pub-1234567890123456' }, ctx);
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), 'google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0\n');
+});

@@ -18,7 +18,13 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.util.Base64
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,12 +40,17 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_HASH = "hash"
         private const val HOST = "appassets.androidplatform.net"
         private const val START_URL = "https://$HOST/assets/www/index.html"
+        private const val DARK_BG = "#07090D"
+        private const val DARK_NAV = "#0B0E14"
     }
 
     private lateinit var web: WebView
     // 안드로이드 15+ 는 화면이 상태바·내비게이션 바 아래까지 그려짐 → 그 자리를 채우는 띠
     private lateinit var statusSpacer: View
     private lateinit var navSpacer: View
+    private lateinit var adContainer: FrameLayout
+    private lateinit var billing: ProBilling
+    private lateinit var ads: BannerAds
     private val executor = Executors.newFixedThreadPool(3)
     private var pendingPermissionCall: Int? = null
     private var pageReady = false
@@ -98,14 +109,15 @@ class MainActivity : ComponentActivity() {
 
     /** 상태바 색·글자 크기를 설정에 맞춤 */
     private fun applyAppearance(accentHex: String, dark: Boolean, textZoom: Int) {
-        runCatching { statusSpacer.setBackgroundColor(Color.parseColor(accentHex)) }
-        navSpacer.setBackgroundColor(Color.parseColor(if (dark) "#181B21" else "#FFFFFF"))
+        // 딥다크: 상태바도 배경과 같은 색 / 밝은 테마: 강조색
+        runCatching { statusSpacer.setBackgroundColor(Color.parseColor(if (dark) DARK_BG else accentHex)) }
+        navSpacer.setBackgroundColor(Color.parseColor(if (dark) DARK_NAV else "#FFFFFF"))
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false // 강조색 위 흰 아이콘
             isAppearanceLightNavigationBars = !dark
         }
         web.settings.textZoom = textZoom.coerceIn(70, 160)
-        web.setBackgroundColor(Color.parseColor(if (dark) "#0F1115" else "#F5F6F8"))
+        web.setBackgroundColor(Color.parseColor(if (dark) DARK_BG else "#F5F6F8"))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -122,7 +134,7 @@ class MainActivity : ComponentActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
-            setBackgroundColor(Color.parseColor("#F5F6F8"))
+            setBackgroundColor(Color.parseColor(DARK_BG))
             addJavascriptInterface(Bridge(), "AndroidBridge")
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -142,12 +154,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        statusSpacer = View(this).apply { setBackgroundColor(Color.parseColor("#2563EB")) }
-        navSpacer = View(this).apply { setBackgroundColor(Color.WHITE) }
+        statusSpacer = View(this).apply { setBackgroundColor(Color.parseColor(DARK_BG)) }
+        navSpacer = View(this).apply { setBackgroundColor(Color.parseColor(DARK_NAV)) }
+        // 웹 화면 위에 광고 배너를 겹쳐 둠 (하단 탭 바로 위)
+        adContainer = FrameLayout(this)
+        val content = FrameLayout(this).apply {
+            addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(adContainer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(statusSpacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0))
-            addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(navSpacer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0))
         }
         // 상태바·내비게이션 바·화면 노치·키보드 높이만큼 비워서 내용이 가려지지 않게
@@ -156,6 +174,7 @@ class MainActivity : ComponentActivity() {
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             statusSpacer.layoutParams = statusSpacer.layoutParams.apply { height = bars.top }
             navSpacer.layoutParams = navSpacer.layoutParams.apply { height = maxOf(bars.bottom, ime.bottom) }
+            if (::ads.isInitialized) ads.setImeOpen(ime.bottom > bars.bottom)
             v.setPadding(bars.left, 0, bars.right, 0)
             WindowInsetsCompat.CONSUMED
         }
@@ -175,9 +194,53 @@ class MainActivity : ComponentActivity() {
             }
         })
 
+        // PRO 결제 · 광고
+        ads = BannerAds(this, adContainer, BuildConfig.ADMOB_BANNER_ID) { h ->
+            runOnUiThread { web.evaluateJavascript("window.__adHeight && window.__adHeight($h)", null) }
+        }
+        billing = ProBilling(applicationContext, BuildConfig.PLAY_LICENSE_KEY) { pro -> runOnUiThread { onProChanged(pro) } }
+        ads.setEnabled(!App.core(this).isPro())
+        billing.refresh()
+
         pendingHash = intent.getStringExtra(EXTRA_HASH)
         web.loadUrl(START_URL)
     }
+
+    private fun onProChanged(pro: Boolean) {
+        ads.setEnabled(!pro)
+        if (pageReady) web.evaluateJavascript("window.__proChanged && window.__proChanged($pro)", null)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::ads.isInitialized) ads.resume()
+        // 결제 대기(편의점 결제 등)가 끝났거나 환불됐는지 다시 확인
+        if (::billing.isInitialized) billing.refresh()
+    }
+
+    override fun onPause() {
+        if (::ads.isInitialized) ads.pause()
+        super.onPause()
+    }
+
+    /** 카드 이미지(PNG) 공유: 캐시 폴더에 저장 → FileProvider 주소로 공유 화면 */
+    private fun shareImage(base64Png: String, fileName: String, text: String): Boolean = runCatching {
+        val dir = File(cacheDir, "shared").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() } // 지난 공유 이미지 정리
+        val safe = fileName.replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(60).ifBlank { "share" }
+        val file = File(dir, if (safe.endsWith(".png")) safe else "$safe.png")
+        file.writeBytes(Base64.decode(base64Png.substringAfter("base64,"), Base64.DEFAULT))
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text)
+            clipData = ClipData.newRawUri("", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runOnUiThread { startActivity(Intent.createChooser(send, "카드 이미지 공유")) }
+        true
+    }.getOrDefault(false)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -193,6 +256,25 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class Bridge {
+        /** PRO 여부 (웹 isPro()가 사용) */
+        @JavascriptInterface
+        fun isPro(): Boolean = App.core(this@MainActivity).isPro()
+
+        @JavascriptInterface
+        fun copyText(text: String): Boolean = runCatching {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("실거래", text))
+            true
+        }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun shareImage(base64Png: String, fileName: String, text: String): Boolean = this@MainActivity.shareImage(base64Png, fileName, text)
+
+        /** 웹 하단 탭 바 높이(CSS px) → 광고를 그 위에 붙임 */
+        @JavascriptInterface
+        fun setAdBottom(cssPx: Int) {
+            runOnUiThread { if (::ads.isInitialized) ads.setBottom(cssPx) }
+        }
+
         @JavascriptInterface
         fun setAppearance(accentHex: String, dark: Boolean, textZoom: Int) {
             runOnUiThread { applyAppearance(accentHex, dark, textZoom) }
@@ -212,6 +294,20 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { pickSound(id) }
                 return
             }
+            if (path.startsWith("/api/app/pro")) {
+                val ok = { o: JSONObject -> resolve(id, JSONObject().put("status", 200).put("data", o).toString()) }
+                when {
+                    path.startsWith("/api/app/pro/buy") -> runOnUiThread { billing.buy(this@MainActivity) { r -> ok(r.put("status", billing.status())) } }
+                    path.startsWith("/api/app/pro/restore") -> billing.refresh { st -> ok(st) }
+                    else -> ok(billing.status().put("adPrivacyOptions", ads.privacyOptionsRequired))
+                }
+                return
+            }
+            if (path.startsWith("/api/app/ad-privacy")) {
+                runOnUiThread { ads.showPrivacyOptions() }
+                resolve(id, JSONObject().put("status", 200).put("data", JSONObject().put("ok", true)).toString())
+                return
+            }
             executor.execute { resolve(id, App.core(this@MainActivity).api.handle(method, path, body)) }
         }
     }
@@ -229,6 +325,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::ads.isInitialized) ads.destroy()
+        if (::billing.isInitialized) billing.close()
         executor.shutdown()
         super.onDestroy()
     }

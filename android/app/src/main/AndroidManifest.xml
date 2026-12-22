@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 무료 버전 광고(AdMob)용 광고 ID. Play Console '광고 ID' 선언: 사용함(광고) -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
 
     <application
         android:name=".App"
@@ -27,8 +30,26 @@
             </intent-filter>
         </activity>
 
+        <!-- AdMob 앱 ID (android/ads.properties) -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
+
+        <!-- 카드 이미지 공유 (캐시 폴더의 PNG를 다른 앱에 전달) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- 자동 확인: 알람 (절전 중에도) -->
         <receiver android:name=".PollAlarmReceiver" android:exported="false" />
+        <!-- 무료 버전 오전 9시 모아보기 알림 -->
+        <receiver android:name=".DigestAlarmReceiver" android:exported="false" />
         <!-- 재부팅·앱 업데이트 후 자동 확인 다시 예약 -->
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

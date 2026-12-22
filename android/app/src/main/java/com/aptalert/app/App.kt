@@ -69,7 +69,22 @@ class App : Application() {
                 req,
             )
             armAlarm(ctx, minutes)
+            armDigestAlarm(ctx)
         }
+
+        /** 무료 버전: 다음 오전 9시(KST)에 모아보기 알림 확인 */
+        fun armDigestAlarm(ctx: Context) {
+            val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+            val now = java.time.ZonedDateTime.now(KST)
+            var at = now.withHour(Alerts.DIGEST_HOUR).withMinute(1).withSecond(0).withNano(0)
+            if (!at.isAfter(now)) at = at.plusDays(1)
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toInstant().toEpochMilli(), digestIntent(ctx))
+        }
+
+        private fun digestIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
+            ctx, 7002, Intent(ctx, DigestAlarmReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
         /** 다음 알람 예약 (정확한 시각 권한이 필요 없는 방식, 절전 중에도 동작) */
         fun armAlarm(ctx: Context, minutes: Int) {
@@ -80,6 +95,7 @@ class App : Application() {
 
         fun cancelAlarm(ctx: Context) {
             ctx.getSystemService(AlarmManager::class.java)?.cancel(alarmIntent(ctx))
+            ctx.getSystemService(AlarmManager::class.java)?.cancel(digestIntent(ctx))
         }
 
         private fun alarmIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
@@ -105,6 +121,16 @@ class PollAlarmReceiver : BroadcastReceiver() {
         if (core.store.subscriptions.length() == 0) return
         App.pollSoon(ctx, "alarm")
         App.armAlarm(ctx, core.pollIntervalMinutes())
+    }
+}
+
+/** 오전 9시: 무료 버전 모아보기 알림 (확인 작업이 모아둔 알림을 보냄) + 다음 날 예약 */
+class DigestAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val core = App.core(ctx)
+        if (core.store.subscriptions.length() == 0) return
+        if (!core.isPro()) App.pollSoon(ctx, "digest")
+        App.armDigestAlarm(ctx)
     }
 }
 

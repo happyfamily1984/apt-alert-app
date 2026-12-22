@@ -176,16 +176,19 @@ export function drawShareCard(d, complex = {}, canvas) {
 }
 
 /** 카드 이미지를 PNG Blob으로 반환 */
-export function shareCardBlob(d, complex = {}) {
+export async function shareCardBlob(d, complex = {}) {
+  // canvas는 글꼴이 로드되기 전이면 기본 글꼴로 그리므로 Pretendard를 먼저 불러 둔다
+  try { await Promise.all(['500', '600', '700', '800'].map((w) => document.fonts?.load(`${w} 40px Pretendard`))); } catch { /* 무시 */ }
   const cv = drawShareCard(d, complex);
   return new Promise((resolve, reject) => {
     cv.toBlob((b) => (b ? resolve(b) : reject(new Error('카드 이미지를 만들지 못했습니다'))), 'image/png');
   });
 }
 
-/** 문구 복사 (클립보드 API 실패 시 textarea 폴백) */
+/** 문구 복사 (안드로이드 앱은 네이티브 클립보드, 그 외 클립보드 API → textarea 폴백) */
 export async function copyShareText(d, complex = {}) {
   const text = dealShareText(d, complex);
+  try { if (globalThis.AndroidBridge?.copyText?.(text)) return text; } catch { /* 브리지 없음 */ }
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -201,17 +204,34 @@ export async function copyShareText(d, complex = {}) {
   return text;
 }
 
+/** Blob → base64 (data: 접두어 없이) */
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('카드 이미지를 읽지 못했습니다'));
+    r.readAsDataURL(blob);
+  });
+}
+
 /**
- * 카드 이미지 공유. Web Share(파일) 가능하면 공유 시트, 아니면 PNG 다운로드로 폴백.
- * 안드로이드 앱(WebView)에서는 클로드코드가 네이티브 공유 브리지를 붙이면 그쪽이 우선한다.
+ * 카드 이미지 공유. Web Share(파일) 가능하면 공유 시트,
+ * 안 되면(안드로이드 WebView) 네이티브 공유(AndroidBridge.shareImage: FileProvider + 공유 Intent),
+ * 그것도 없으면 PNG 다운로드로 폴백.
  * @returns {'shared'|'downloaded'}
  */
 export async function shareCardImage(d, complex = {}) {
   const blob = await shareCardBlob(d, complex);
   const file = new File([blob], `실거래-${complex.aptNm || d.aptNm || '아파트'}.png`, { type: 'image/png' });
+  const text = dealShareText(d, complex);
   if (navigator.canShare?.({ files: [file] })) {
-    await navigator.share({ files: [file], title: `${complex.aptNm || ''} 실거래`, text: dealShareText(d, complex) });
+    await navigator.share({ files: [file], title: `${complex.aptNm || ''} 실거래`, text });
     return 'shared';
+  }
+  const native = globalThis.AndroidBridge;
+  if (native?.shareImage) {
+    if (native.shareImage(await blobToBase64(blob), file.name, text)) return 'shared';
+    throw new Error('공유 화면을 열지 못했어요');
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

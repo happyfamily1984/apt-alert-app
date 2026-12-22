@@ -43,7 +43,20 @@ class Core(
         else -> "none"
     }
     val service = Service(molit)
-    val alerts = Alerts(store, molit, service, notifier, clock)
+
+    /** PRO(인앱결제 pro_unlock) 여부. 결제 확인 결과를 기기에 저장해 두고 백그라운드 확인에서도 사용 */
+    fun isPro(): Boolean = store.data.optBoolean("pro", false)
+
+    /** @return 값이 바뀌었으면 true */
+    fun setPro(value: Boolean): Boolean = synchronized(alerts) {
+        if (isPro() == value) return false
+        store.data.put("pro", value).put("proChangedAt", java.time.Instant.ofEpochMilli(clockFn()).toString())
+        store.save()
+        if (value) alerts.deliverDigest(force = true) // 무료 때 모아둔 알림은 바로 보냄
+        true
+    }
+
+    val alerts = Alerts(store, molit, service, notifier, clock, isPro = { isPro() })
     val api = Api(this)
 
     fun pollIntervalMinutes() = store.settings.optInt("pollIntervalMinutes", 180)
@@ -77,7 +90,11 @@ class Core(
         markAutoSince()
         val last = runCatching { java.time.Instant.parse(store.data.optString("lastPollAt")).toEpochMilli() }.getOrNull()
         val minGap = maxOf(10 * 60_000L, pollIntervalMinutes() * 60_000L / 2)
-        if (last != null && now - last < minGap) return null
+        if (last != null && now - last < minGap) {
+            // 방금 확인했어도 무료 모아보기 시각이면 모아둔 알림은 보냄
+            alerts.deliverDigest()
+            return null
+        }
         val r = alerts.poll()
         synchronized(alerts) {
             store.data.put("lastAutoPollAt", java.time.Instant.ofEpochMilli(now).toString())
@@ -137,6 +154,11 @@ class Api(private val core: Core) {
                 .put("autoPollStale", core.autoPollStale())
                 .put("notifyPermission", core.platform.notifyPermission())
                 .put("appVersion", core.platform.appVersion)
+                .put("pro", core.isPro())
+                .put("hasSubscriptions", core.store.subscriptions.length() > 0)
+                .put("digestHour", Alerts.DIGEST_HOUR)
+                .put("pendingDigest", core.alerts.pendingDigestCount())
+                .put("lastDigestAt", core.store.data.opt("lastDigestAt") ?: JSONObject.NULL)
                 .put("dealTypes", JSONObject(types as Map<*, *>))
 
             method == "GET" && r == listOf("regions") -> core.regions.raw
@@ -205,7 +227,8 @@ class Api(private val core: Core) {
 
             method == "POST" && r == listOf("admin", "poll") -> {
                 val res = core.alerts.poll()
-                JSONObject().put("groups", res.groups).put("notificationsSent", res.sent)
+                JSONObject().put("groups", res.groups).put("notificationsSent", res.sent).put("queued", res.queued)
+                    .put("pro", core.isPro()).put("digestHour", Alerts.DIGEST_HOUR)
                     .put("errors", JSONArray(res.errors.map { JSONObject().put("group", it.first).put("error", it.second) }))
             }
 

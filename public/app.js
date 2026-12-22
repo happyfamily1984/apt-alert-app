@@ -14,13 +14,26 @@ const store = {
 let userId = store.get('userId');
 if (!userId) { userId = crypto.randomUUID(); store.set('userId', userId); }
 
-// PRO 게이팅 자리. 결제 연동(Play 인앱결제 pro_unlock 확인)은 클로드코드가 마무리한다.
-// 네이티브가 AndroidBridge.isPro()를 제공하면 그 값을, 아니면 로컬 플래그를 본다.
+// PRO 게이팅. 안드로이드 앱은 Play 인앱결제(pro_unlock) 확인 결과를 AndroidBridge.isPro()로 알려 준다.
+// 브리지가 없으면(웹) 로컬 플래그를 본다. 앱에서 확인된 값도 proUnlocked='1'로 저장해 둔다.
 function isPro() {
-  try { if (window.AndroidBridge?.isPro) return Boolean(window.AndroidBridge.isPro()); } catch { /* 브리지 없음 */ }
+  try {
+    if (window.AndroidBridge?.isPro) {
+      const pro = Boolean(window.AndroidBridge.isPro());
+      store.set('proUnlocked', pro ? '1' : '0');
+      return pro;
+    }
+  } catch { /* 브리지 없음 */ }
   return store.get('proUnlocked') === '1';
 }
-const PRO_SHARE_MSG = 'PRO 기능이에요. PRO(2,900원 평생)에서는 실거래 문구 복사와 카드 이미지 공유, 신고 즉시 알림을 쓸 수 있어요.';
+const PRO_PRICE = '2,900원';
+const PRO_SHARE_MSG = `PRO 기능이에요. PRO(${PRO_PRICE} 평생)에서는 실거래 문구 복사와 카드 이미지 공유, 신고 즉시 알림을 쓸 수 있어요.`;
+const PRO_PERKS = [
+  ['⚡', '신고 즉시 알림', '새 실거래가 신고되는 즉시 알려드려요 (무료: 하루 한 번 오전 9시 모아서)'],
+  ['🚫', '광고 제거', '화면 아래 광고 배너가 사라져요'],
+  ['💬', '실거래 문구 복사', '카톡에 바로 붙여넣는 실거래 소식 문구'],
+  ['🖼️', '카드 이미지 공유', '1080×1080 실거래 카드뉴스 이미지를 바로 공유'],
+];
 
 // 안드로이드 앱 안에서는 서버 대신 네이티브 브리지(AndroidBridge)로 같은 API를 호출
 const bridge = window.AndroidBridge;
@@ -57,13 +70,13 @@ async function api(path, opts = {}) {
 
 // ---------- 설정: 화면 디자인 적용 ----------
 const ACCENTS = {
-  blue: ['#2563eb', '#5b8cff', '파랑'], green: ['#059669', '#34d399', '초록'], teal: ['#0d9488', '#2dd4bf', '청록'],
+  gold: ['#a87a24', '#d9b46a', '골드'], blue: ['#2563eb', '#5b8cff', '파랑'], green: ['#059669', '#34d399', '초록'], teal: ['#0d9488', '#2dd4bf', '청록'],
   purple: ['#7c3aed', '#a78bfa', '보라'], pink: ['#db2777', '#f472b6', '분홍'], red: ['#dc2626', '#f87171', '빨강'],
   orange: ['#ea580c', '#fb923c', '주황'], navy: ['#1e3a8a', '#93a5f5', '남색'],
 };
 const DEFAULT_PREFS = {
   notiSound: true, soundName: '기본 알림음', notiVibrate: true, vibratePattern: 'short', notiPopup: true, notiCanceled: true,
-  quietEnabled: false, quietStart: '22:00', quietEnd: '08:00', theme: 'system', accent: 'blue', fontScale: 100,
+  quietEnabled: false, quietStart: '22:00', quietEnd: '08:00', theme: 'dark', accent: 'gold', fontScale: 100,
   notiColor: 'app', notiIcon: 'house', notiTitle: 'count', notiDetail: 'detail', notiLockscreen: 'show',
 };
 const NOTI_ICONS = {
@@ -82,11 +95,11 @@ function applyAppearance(p = prefs) {
   const root = document.documentElement;
   if (prefs.theme === 'system') delete root.dataset.theme;
   else root.dataset.theme = prefs.theme;
-  const [light, dark] = ACCENTS[prefs.accent] || ACCENTS.blue;
+  const [light, dark] = ACCENTS[prefs.accent] || ACCENTS.gold;
   root.style.setProperty('--accent-l', light);
   root.style.setProperty('--accent-d', dark);
   const isDark = prefs.theme === 'dark' || (prefs.theme === 'system' && darkQuery.matches);
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', light);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', isDark ? '#07090d' : light);
   if (window.AndroidBridge?.setAppearance) window.AndroidBridge.setAppearance(light, isDark, Number(prefs.fontScale) || 100);
   else if (document.body) document.body.style.zoom = (Number(prefs.fontScale) || 100) / 100;
 }
@@ -368,7 +381,8 @@ async function viewComplex(lawd, id, params) {
       <div class="section-title">최근 ${data.months}개월 추이</div>
       <div class="card">${chart(deals)}</div>
       <div class="section-title">실거래 내역 ${deals.length}건</div>
-      <div class="card">${deals.length ? deals.map((d) => dealRow(d, newKeys.has(d.key))).join('') : '<div class="meta">거래 내역이 없습니다</div>'}</div>      <p class="meta" style="margin:12px 4px">출처: 국토교통부 실거래가 공개시스템 · 계약 후 30일 이내 신고되므로 최근 거래는 계속 추가됩니다.${type === 'monthly' ? ' 월세는 보증금 / 월세(만원) 기준입니다.' : ''}</p>`;
+      <div class="card">${deals.length ? deals.map((d) => dealRow(d, newKeys.has(d.key))).join('') : '<div class="meta">거래 내역이 없습니다</div>'}</div>
+      <p class="meta" style="margin:12px 4px">출처: 국토교통부 실거래가 공개시스템 · 계약 후 30일 이내 신고되므로 최근 거래는 계속 추가됩니다.${type === 'monthly' ? ' 월세는 보증금 / 월세(만원) 기준입니다.' : ''}</p>`;
     $body.querySelectorAll('[data-area]').forEach((b) => (b.onclick = () => { area = b.dataset.area; draw(); }));
     // PRO 공유: 문구 복사 / 카드 이미지
     const shareComplex = { aptNm: complex.aptNm, regionName: complex.region?.fullName, umdNm: complex.umdNm };
@@ -476,8 +490,13 @@ async function viewAlerts() {
   }[perm];
   const SUB_PREVIEW = 3;
 
+  const tierCard = !isApp ? '' : config.pro
+    ? `<div class="tier-card pro"><span class="pro-badge">PRO</span><span><b>신고 즉시 알림</b><small>새 실거래가 신고되는 즉시 알려드려요</small></span></div>`
+    : `<a class="tier-card" href="#/pro"><span class="pro-badge free">무료</span><span><b>하루 한 번 모아서 알림 · 오전 ${config.digestHour ?? 9}시</b><small>${config.pendingDigest ? `알림 대기 중인 단지 ${config.pendingDigest}곳 · ` : ''}PRO는 신고 즉시 알려드려요</small></span><span class="round-chev">${IC.chev}</span></a>`;
+
   $view.innerHTML = `
     <div class="card push-card">${pushCard}</div>
+    ${tierCard}
     <div class="sec-row"><h3 class="sec">${IC.bell}알림 받는 단지 ${groups.length}곳</h3>${groups.length > SUB_PREVIEW ? `<button class="more-link" id="subMore">더보기 ${IC.chev}</button>` : ''}</div>
     <div class="list" id="subList">${groups.length ? groups.map((g, i) => `
       <div class="card sub-card ${i >= SUB_PREVIEW ? 'extra' : ''}">
@@ -534,7 +553,10 @@ async function viewAlerts() {
     btn.querySelector('.cta-text').textContent = '확인 중…';
     try {
       const r = await api('/api/admin/poll', { method: 'POST' });
-      toast(r.errors?.length ? `오류: ${r.errors[0].error}` : r.notificationsSent ? `새 거래 알림 ${r.notificationsSent}건` : '새로 신고된 거래가 없어요');
+      toast(r.errors?.length ? `오류: ${r.errors[0].error}`
+        : r.notificationsSent ? `새 거래 알림 ${r.notificationsSent}건`
+        : r.queued ? `새 거래가 있는 단지 ${r.queued}곳을 찾았어요. 무료 버전은 오전 ${r.digestHour ?? 9}시에 모아서 알려드려요 (PRO는 신고 즉시)`
+        : '새로 신고된 거래가 없어요');
     } catch (e) { toast(e.message); }
     viewAlerts();
   });
@@ -666,7 +688,14 @@ async function viewSettings() {
       <label class="switch"><input type="checkbox" data-switch="${k}" ${P[k] ? 'checked' : ''} aria-label="${title}" /><span></span></label></div>`;
   const prefSeg = (k, opts) => `<div class="seg pref-seg" data-seg="${k}">${opts.map(([v, l]) => `<button data-val="${v}" class="${String(P[k]) === String(v) ? 'active' : ''}">${l}</button>`).join('')}</div>`;
   const permText = { granted: '<span class="ok">✅ 켜짐</span>', denied: '🚫 꺼짐', default: '아직 허용 안 함' }[config.notifyPermission] || '-';
+  const proInfo = await api('/api/app/pro').catch(() => ({}));
   $view.innerHTML = `
+    <a class="card pro-entry ${config.pro ? 'on' : ''}" href="#/pro">
+      <span class="pro-badge ${config.pro ? '' : 'free'}">${config.pro ? 'PRO' : '무료'}</span>
+      <span class="pro-entry-text"><b>${config.pro ? 'PRO 이용 중' : `PRO 평생 이용권 · ${esc(proInfo.price || PRO_PRICE)}`}</b>
+        <small>${config.pro ? '신고 즉시 알림 · 광고 없음 · 문구·카드 공유' : `알림 하루 한 번(오전 ${config.digestHour ?? 9}시) · 광고 표시 중`}</small></span>
+      ${IC.chev}
+    </a>
     <div id="dataSection" ${config.relayOnly ? 'hidden' : ''}>
     <div class="section-title">데이터 연결</div>
     <div class="card stack">
@@ -776,6 +805,8 @@ async function viewSettings() {
       <a href="#/privacy"><span>개인정보처리방침</span>${IC.chev}</a>
       <a href="#/about"><span>데이터 출처 및 면책 안내</span>${IC.chev}</a>
       <a href="#/licenses"><span>오픈소스 라이선스</span>${IC.chev}</a>
+      ${proInfo.adPrivacyOptions && !config.pro ? '<a href="#" id="adPrivacy"><span>광고 개인정보 설정</span>' + IC.chev + '</a>' : ''}
+      <a href="#" id="whatsNew"><span>업데이트 안내 (${esc(UPDATE_NOTE.version)})</span>${IC.chev}</a>
       ${LEGAL.contactEmail.includes('@') ? `<a href="mailto:${esc(LEGAL.contactEmail)}"><span>문의하기</span><span class="meta">${esc(LEGAL.contactEmail)}</span></a>` : ''}
     </div>
     <p class="meta" style="margin:16px 4px">${esc(LEGAL.appName)} ${esc(config.appVersion || '')} · 데이터 출처: 국토교통부(공공데이터포털) · 정부기관과 무관</p>`;
@@ -917,6 +948,8 @@ async function viewSettings() {
   $view.querySelector('#notiSettings').onclick = () => api('/api/app/open-notification-settings', { method: 'POST' });
   $view.querySelector('#battery').onclick = () => api('/api/app/open-battery-settings', { method: 'POST' });
   $view.querySelectorAll('[data-open-battery]').forEach((b) => (b.onclick = () => api('/api/app/open-battery-settings', { method: 'POST' })));
+  $view.querySelector('#adPrivacy')?.addEventListener('click', (ev) => { ev.preventDefault(); api('/api/app/ad-privacy', { method: 'POST' }); });
+  $view.querySelector('#whatsNew')?.addEventListener('click', (ev) => { ev.preventDefault(); showUpdateNote(true); });
   $view.querySelector('#testNoti').onclick = async () => {
     const r = await api('/api/push/test', { method: 'POST' });
     toast(r.devices ? '테스트 알림을 보냈어요' : '알림 권한이 없어요');
@@ -929,7 +962,7 @@ function viewPrivacy() {
   $view.innerHTML = `<div class="card doc">
     <p class="meta">${esc(LEGAL.appName)} · 시행일 ${esc(LEGAL.effectiveDate)}</p>
     ${PRIVACY_SECTIONS.map(([h, b]) => `<h3>${esc(h)}</h3><p>${esc(b).replace(/\n/g, '<br>')}</p>`).join('')}
-    <h3>9. 문의</h3><p>${LEGAL.contactEmail.includes('@') ? esc(LEGAL.contactEmail) : '스토어 페이지의 개발자 연락처로 문의해 주세요.'}</p>
+    <h3>${PRIVACY_SECTIONS.length + 1}. 문의</h3><p>${LEGAL.contactEmail.includes('@') ? esc(LEGAL.contactEmail) : '스토어 페이지의 개발자 연락처로 문의해 주세요.'}</p>
   </div>`;
 }
 
@@ -949,8 +982,106 @@ async function viewLicenses() {
     <h3>Pretendard (글꼴)</h3><p class="meta">SIL Open Font License 1.1</p><pre class="license">${esc(ofl)}</pre>
     <h3>AndroidX (Core, Activity, WebKit, WorkManager)</h3><p class="meta">Apache License 2.0 · https://www.apache.org/licenses/LICENSE-2.0</p>
     <h3>Kotlin</h3><p class="meta">Apache License 2.0</p>
+    <h3>Google Play Billing Library · Google Mobile Ads SDK · User Messaging Platform</h3><p class="meta">Android Software Development Kit License · https://developer.android.com/studio/terms</p>
   </div>`;
 }
+
+// ---------- 화면: PRO ----------
+async function viewPro() {
+  setHeader('PRO', '#/settings');
+  loading();
+  const st = isApp ? await api('/api/app/pro').catch((e) => ({ error: e.message })) : { pro: isPro() };
+  const pro = Boolean(st.pro);
+  const price = st.price || PRO_PRICE;
+  $view.innerHTML = `
+    <div class="card pro-hero">
+      <span class="pro-badge big">PRO</span>
+      <h2>${pro ? 'PRO 이용 중이에요' : '아파트 실거래가 알리미 PRO'}</h2>
+      <p class="meta">${pro ? '모든 PRO 기능을 쓰고 있어요. 감사합니다!' : `한 번 구매로 평생 이용 · <b class="gold">${esc(price)}</b>`}</p>
+    </div>
+    <div class="card perk-list">${PRO_PERKS.map(([ic, t, d]) => `
+      <div class="perk"><span class="perk-ic">${ic}</span><span><b>${t}</b><small>${d}</small></span>${pro ? `<span class="perk-ok">${IC.check}</span>` : ''}</div>`).join('')}
+    </div>
+    <div class="card compare">
+      <div class="cmp-row head"><span></span><b>무료</b><b class="gold">PRO</b></div>
+      <div class="cmp-row"><span>새 실거래 알림</span><span>하루 한 번<br><small>오전 9시 모아서</small></span><span class="gold">신고 즉시</span></div>
+      <div class="cmp-row"><span>광고</span><span>표시</span><span class="gold">없음</span></div>
+      <div class="cmp-row"><span>문구 복사 · 카드 이미지</span><span>—</span><span class="gold">${IC.check}</span></div>
+    </div>
+    ${pro ? '' : isApp ? `
+      ${st.pending ? '<div class="stale-note">⏳ 결제 대기 중이에요. 결제가 끝나면 PRO가 자동으로 적용돼요.</div>' : ''}
+      <button class="gold-btn" id="buyPro" ${st.pending ? 'disabled' : ''}>PRO 구매하기 · ${esc(price)}</button>
+      <button class="btn block ghost" id="restorePro" style="margin-top:10px">구매 복원 (이미 구매했어요)</button>
+      ${st.error ? `<p class="meta" style="margin:10px 4px">${esc(st.error)}</p>` : ''}`
+      : '<p class="meta">PRO는 안드로이드 앱에서 구매할 수 있어요.</p>'}
+    <p class="meta" style="margin:14px 4px">결제는 Google Play에서 안전하게 처리되며, 앱은 카드 정보 등 결제 정보를 받지 않아요. 같은 Google 계정이면 휴대폰을 바꿔도 '구매 복원'으로 다시 쓸 수 있어요.</p>`;
+  $view.querySelector('#buyPro')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await api('/api/app/pro/buy', { method: 'POST' });
+      toast(r.message || '');
+      if (r.result === 'purchased' || r.result === 'owned' || r.result === 'pending') viewPro();
+    } catch (e) { toast(e.message); } finally { b.disabled = false; }
+  });
+  $view.querySelector('#restorePro')?.addEventListener('click', async () => {
+    const r = await api('/api/app/pro/restore', { method: 'POST' }).catch((e) => ({ error: e.message }));
+    toast(r.pro ? 'PRO를 복원했어요' : r.pending ? '결제 대기 중이에요' : r.error || '이 Google 계정에서 PRO 구매 내역을 찾지 못했어요');
+    viewPro();
+  });
+}
+
+// ---------- 업데이트 안내 (기존 사용자에게 한 번) ----------
+const UPDATE_NOTE = {
+  version: '1.5.0',
+  title: '새로워진 아파트 실거래가 알리미',
+  items: [
+    '🌙 딥다크 · 골드 새 디자인',
+    `⭐ PRO 평생 이용권(${PRO_PRICE}) — 신고 즉시 알림, 광고 제거, 실거래 문구 복사·카드 이미지 공유`,
+  ],
+  free: `무료 버전 안내: 앞으로도 무료로 계속 쓸 수 있어요. 다만 이번 업데이트부터 무료 버전의 새 실거래 알림은 하루 한 번(오전 9시 무렵) 모아서 보내드리고, 화면 아래에 작은 광고가 표시돼요. 새 거래가 신고되는 즉시 받고 싶다면 PRO를 이용해 주세요.`,
+};
+function showUpdateNote(force = false) {
+  if (!isApp) return;
+  const seen = store.get('updateNoteSeen');
+  if (!force && seen === UPDATE_NOTE.version) return;
+  // 처음 설치한 사람에게는 띄우지 않음 (알림 받는 단지가 있는 기존 사용자만)
+  if (!force && !seen && !store.get('recentRegions') && !(config?.hasSubscriptions)) { store.set('updateNoteSeen', UPDATE_NOTE.version); return; }
+  store.set('updateNoteSeen', UPDATE_NOTE.version);
+  const pro = isPro();
+  const el = document.createElement('div');
+  el.className = 'modal-wrap';
+  el.innerHTML = `<div class="modal card" role="dialog" aria-modal="true" aria-labelledby="unTitle">
+    <span class="pro-badge">${UPDATE_NOTE.version}</span>
+    <h2 id="unTitle">${UPDATE_NOTE.title}</h2>
+    <ul class="note-list">${UPDATE_NOTE.items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+    ${pro ? '' : `<p class="note-free">${esc(UPDATE_NOTE.free)}</p>`}
+    <div class="btn-row">
+      ${pro ? '' : '<a class="gold-btn small" href="#/pro" data-close>PRO 알아보기</a>'}
+      <button class="btn ghost" data-close>확인</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', (ev) => { if (ev.target === el || ev.target.closest('[data-close]')) el.remove(); });
+}
+
+// ---------- 무료 버전 광고 자리 (네이티브 배너가 하단 탭 바로 위에 붙음) ----------
+function syncAdSlot() {
+  const tab = document.querySelector('.tabbar');
+  if (window.AndroidBridge?.setAdBottom && tab) window.AndroidBridge.setAdBottom(Math.round(tab.getBoundingClientRect().height));
+}
+window.__adHeight = (h) => {
+  document.documentElement.style.setProperty('--ad-h', `${Math.max(0, Number(h) || 0)}px`);
+  document.body.classList.toggle('has-ad', Number(h) > 0);
+  syncAdSlot();
+};
+window.__proChanged = (pro) => {
+  store.set('proUnlocked', pro ? '1' : '0');
+  if (config) config.pro = Boolean(pro);
+  if (pro) { window.__adHeight(0); toast('PRO가 적용됐어요. 감사합니다!'); }
+  route();
+};
+window.addEventListener('resize', syncAdSlot);
 
 // ---------- 라우터 ----------
 async function route() {
@@ -963,7 +1094,7 @@ async function route() {
   document.body.dataset.page = parts[0] || 'home';
   document.getElementById('hero').hidden = !heroMode;
   document.getElementById('heroBrand').hidden = heroMode !== 'home'; // 홈 배너: 그림 위에 앱 이름
-  const tab = ['alerts', 'settings'].includes(parts[0]) ? parts[0] : 'search';
+  const tab = ['alerts', 'settings'].includes(parts[0]) ? parts[0] : parts[0] === 'pro' ? 'settings' : 'search';
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
   window.scrollTo(0, 0);
   try {
@@ -971,6 +1102,7 @@ async function route() {
     else if (parts[0] === 'complex' && parts[2]) await viewComplex(parts[1], parts[2], params);
     else if (parts[0] === 'alerts') await viewAlerts();
     else if (parts[0] === 'settings' && isApp) await viewSettings();
+    else if (parts[0] === 'pro') await viewPro();
     else if (parts[0] === 'privacy') viewPrivacy();
     else if (parts[0] === 'about') viewAbout();
     else if (parts[0] === 'licenses') await viewLicenses();
@@ -993,7 +1125,9 @@ async function route() {
     config = { demo: false };
   }
   window.addEventListener('hashchange', route);
-  route();
+  await route();
+  syncAdSlot();
   refreshUnread();
+  showUpdateNote();
   setInterval(refreshUnread, 60_000);
 })();

@@ -34,7 +34,7 @@ function privacyPage() {
 <style>body{font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;max-width:720px;margin:0 auto;padding:24px 18px 48px;line-height:1.7;color:#16213e;background:#f5f7fb}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:26px 0 6px;color:#15307a}.meta{color:#6b7591;font-size:14px}.card{background:#fff;border-radius:16px;padding:6px 20px 18px;box-shadow:0 4px 16px rgba(28,58,140,.08)}</style></head>
 <body><h1>${escHtml(LEGAL.appName)} 개인정보처리방침</h1><p class="meta">시행일 ${escHtml(LEGAL.effectiveDate)}</p>
-<div class="card">${body}<h2>9. 문의</h2><p>${contact}</p><h2>10. 데이터 출처</h2>${DISCLAIMER.map((t) => `<p>${escHtml(t)}</p>`).join('')}</div></body></html>`;
+<div class="card">${body}<h2>${PRIVACY_SECTIONS.length + 1}. 문의</h2><p>${contact}</p><h2>${PRIVACY_SECTIONS.length + 2}. 데이터 출처</h2>${DISCLAIMER.map((t) => `<p>${escHtml(t)}</p>`).join('')}</div></body></html>`;
 }
 
 const UPSTREAM = {
@@ -48,7 +48,7 @@ const API_NAME = {
   trade: '「국토교통부_아파트 매매 실거래가 자료」',
   rent: '「국토교통부_아파트 전월세 실거래가 자료」',
 };
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 let preferred = { trade: 0, rent: 0 }; // 마지막으로 성공한 주소 기억
 const mem = new Map(); // 같은 서버 인스턴스 안에서의 초고속 캐시
 const stale = new Map(); // 마지막으로 받은 정상 응답 (국토부 장애 시 대신 사용)
@@ -78,6 +78,14 @@ export default {
 
     if (url.pathname === '/privacy' || url.pathname === '/privacy/') {
       return new Response(privacyPage(), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
+    }
+
+    // AdMob 판매자 인증: Play 스토어 '웹사이트'에 이 서버 주소를 넣으면 AdMob이 /app-ads.txt를 확인
+    // 대시보드 Variables에 ADMOB_PUB_ID(pub-로 시작하는 게시자 ID)를 넣으면 응답
+    if (url.pathname === '/app-ads.txt') {
+      const pub = String(env.ADMOB_PUB_ID || '').trim().replace(/^ca-app-/, '');
+      if (!/^pub-\d{10,20}$/.test(pub)) return new Response('not configured\n', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      return new Response(`google.com, ${pub}, DIRECT, f08c47fec0942fa0\n`, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
     }
 
     if (url.pathname === '/' || url.pathname === '/health') {

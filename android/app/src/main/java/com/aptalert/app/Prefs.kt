@@ -7,6 +7,7 @@ import java.time.LocalTime
 object Prefs {
     /** 강조 색상: 이름 → (밝은 테마 색, 어두운 테마 색) */
     val ACCENTS = linkedMapOf(
+        "gold" to ("#A87A24" to "#D9B46A"),
         "blue" to ("#2563EB" to "#5B8CFF"),
         "green" to ("#059669" to "#34D399"),
         "teal" to ("#0D9488" to "#2DD4BF"),
@@ -35,7 +36,7 @@ object Prefs {
         .put("notiVibrate", true).put("vibratePattern", "short")
         .put("notiPopup", true).put("notiCanceled", true)
         .put("quietEnabled", false).put("quietStart", "22:00").put("quietEnd", "08:00")
-        .put("theme", "system").put("accent", "blue").put("fontScale", 100)
+        .put("theme", "dark").put("accent", "gold").put("fontScale", 100)
         // 알림 디자인
         .put("notiColor", "app").put("notiIcon", "house").put("notiTitle", "count")
         .put("notiDetail", "detail").put("notiLockscreen", "show")
@@ -86,9 +87,9 @@ object Prefs {
     /** 알림 색: '앱 색상 따라가기'면 강조 색상 */
     fun notiColor(p: JSONObject): String {
         val k = p.optString("notiColor", "app")
-        return (ACCENTS[if (k == "app") p.optString("accent") else k] ?: ACCENTS.getValue("blue")).first
+        return (ACCENTS[if (k == "app") p.optString("accent") else k] ?: ACCENTS.getValue("gold")).first
     }
 
     fun accentColor(p: JSONObject, dark: Boolean): String =
-        (ACCENTS[p.optString("accent")] ?: ACCENTS.getValue("blue")).let { if (dark) it.second else it.first }
+        (ACCENTS[p.optString("accent")] ?: ACCENTS.getValue("gold")).let { if (dark) it.second else it.first }
 }
