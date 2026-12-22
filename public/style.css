@@ -652,3 +652,12 @@ body[data-page="home"] .hero-brand p { font-size: clamp(11px, 3.2vw, 15px); marg
 body { padding-bottom: calc(64px + var(--ad-h) + env(safe-area-inset-bottom)); }
 body.has-ad { padding-bottom: calc(84px + var(--ad-h) + env(safe-area-inset-bottom)); }
 .toast { bottom: calc(80px + var(--ad-h) + env(safe-area-inset-bottom)); }
+
+/* 무료 광고 영역 v2: 탭 바 위에 불투명한 띠(광고 320x50 + 위아래 4px)를 깔고 그만큼 내용 아래를 비움 */
+#adBand {
+  position: fixed; left: 0; right: 0; z-index: 9;
+  bottom: var(--tab-h, 64px); height: var(--ad-h);
+  background: var(--bg); border-top: 1px solid var(--glass-line);
+  pointer-events: none;
+}
+body.has-ad { padding-bottom: calc(var(--tab-h, 64px) + var(--ad-h) + 16px); }

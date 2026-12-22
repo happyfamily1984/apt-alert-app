@@ -21,7 +21,7 @@ play-release/
 | 항목 | 값 |
 |---|---|
 | 패키지 | `com.aptalert.app` |
-| 버전 | **1.5.0 (versionCode 18)** · targetSdk 36 |
+| 버전 | **1.5.0 (versionCode 19)** · targetSdk 36 |
 | 서명 | 업로드 키 `aptalert` · SHA-256 `68:B8:EC:7F:0D:F4:05:76:37:BB:DD:7A:52:1E:3B:7D:38:1E:24:95:D2:D0:12:73:64:DA:5B:33:2A:77:A3:FA` |
 | 결제 | Google Play Billing Library 8.3.0 · 관리형 상품 `pro_unlock` |
 | 광고 | Google Mobile Ads SDK 25.6.0 (적응형 배너) + UMP 3.2.0 (동의 관리) |
@@ -30,7 +30,7 @@ play-release/
 
 ## 광고 ID
 실제 AdMob ID로 빌드했어요. 테스트 중에는 **자기 광고를 누르지 마세요** (AdMob 계정 정지 위험). 확인용으로 보려면 AdMob → 설정 → **테스트 기기**에 테스터 휴대폰을 등록하세요.
-※ 예전에 만든 versionCode 17 파일(테스트 광고 ID)은 덮어썼어요. 이 파일은 **versionCode 18**이라 17을 이미 올렸어도 그 위에 올릴 수 있어요.
+※ 이 파일은 **versionCode 19** (광고 320x50 고정·하단 광고 영역 확보·가격 표시 수정). 17·18을 이미 올렸어도 그 위에 올릴 수 있어요.
 
 ## 제출 순서 (쪼꼬미)
 1. **수익 창출 → 제품 → 인앱 상품**: `pro_unlock` 만들기 (`console/인앱상품-pro_unlock.md`)

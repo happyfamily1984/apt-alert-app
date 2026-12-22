@@ -27,6 +27,12 @@ function isPro() {
   return store.get('proUnlocked') === '1';
 }
 const PRO_PRICE = '2,900원';
+// Play가 주는 '₩2,900'은 원 기호(₩)가 글꼴에 따라 깨져 보여서 '2,900원'으로 바꿔 표시
+const krPrice = (p) => {
+  const t = String(p || '').trim();
+  const m = t.match(/^(?:₩|￦|KRW)\s*([\d,]+)(?:\.0+)?$/) || t.match(/^([\d,]+)\s*(?:₩|￦|원)$/);
+  return m ? `${m[1]}원` : t || PRO_PRICE;
+};
 const PRO_SHARE_MSG = `PRO 기능이에요. PRO(${PRO_PRICE} 평생)에서는 실거래 문구 복사와 카드 이미지 공유, 신고 즉시 알림을 쓸 수 있어요.`;
 const PRO_PERKS = [
   ['⚡', '신고 즉시 알림', '새 실거래가 신고되는 즉시 알려드려요 (무료: 하루 한 번 오전 9시 모아서)'],
@@ -692,7 +698,7 @@ async function viewSettings() {
   $view.innerHTML = `
     <a class="card pro-entry ${config.pro ? 'on' : ''}" href="#/pro">
       <span class="pro-badge ${config.pro ? '' : 'free'}">${config.pro ? 'PRO' : '무료'}</span>
-      <span class="pro-entry-text"><b>${config.pro ? 'PRO 이용 중' : `PRO 평생 이용권 · ${esc(proInfo.price || PRO_PRICE)}`}</b>
+      <span class="pro-entry-text"><b>${config.pro ? 'PRO 이용 중' : `PRO 평생 이용권 · ${esc(krPrice(proInfo.price))}`}</b>
         <small>${config.pro ? '신고 즉시 알림 · 광고 없음 · 문구·카드 공유' : `알림 하루 한 번(오전 ${config.digestHour ?? 9}시) · 광고 표시 중`}</small></span>
       ${IC.chev}
     </a>
@@ -992,7 +998,7 @@ async function viewPro() {
   loading();
   const st = isApp ? await api('/api/app/pro').catch((e) => ({ error: e.message })) : { pro: isPro() };
   const pro = Boolean(st.pro);
-  const price = st.price || PRO_PRICE;
+  const price = krPrice(st.price);
   $view.innerHTML = `
     <div class="card pro-hero">
       <span class="pro-badge big">PRO</span>
@@ -1066,13 +1072,26 @@ function showUpdateNote(force = false) {
 }
 
 // ---------- 무료 버전 광고 자리 (네이티브 배너가 하단 탭 바로 위에 붙음) ----------
+// 광고 영역(#adBand): 탭 바 바로 위에 불투명한 띠를 깔아 그 높이만큼 화면 하단을 비움 → 광고가 내용 위에 겹치지 않음
 function syncAdSlot() {
   const tab = document.querySelector('.tabbar');
-  if (window.AndroidBridge?.setAdBottom && tab) window.AndroidBridge.setAdBottom(Math.round(tab.getBoundingClientRect().height));
+  if (!tab) return;
+  const h = Math.round(tab.getBoundingClientRect().height);
+  document.documentElement.style.setProperty('--tab-h', `${h}px`);
+  if (window.AndroidBridge?.setAdBottom) window.AndroidBridge.setAdBottom(h);
 }
 window.__adHeight = (h) => {
-  document.documentElement.style.setProperty('--ad-h', `${Math.max(0, Number(h) || 0)}px`);
-  document.body.classList.toggle('has-ad', Number(h) > 0);
+  const px = Math.max(0, Number(h) || 0);
+  document.documentElement.style.setProperty('--ad-h', `${px}px`);
+  document.body.classList.toggle('has-ad', px > 0);
+  let band = document.getElementById('adBand');
+  if (px && !band) {
+    band = document.createElement('div');
+    band.id = 'adBand';
+    band.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(band);
+  }
+  if (band) band.hidden = !px;
   syncAdSlot();
 };
 window.__proChanged = (pro) => {

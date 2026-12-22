@@ -29,7 +29,11 @@ class BannerAds(
     /** 광고 높이(CSS px). 광고가 없으면 0 */
     private val onHeight: (Int) -> Unit,
 ) {
-    companion object { private const val TAG = "BannerAds" }
+    companion object {
+        private const val TAG = "BannerAds"
+        /** 광고 위아래 여백(dp). 웹은 광고 높이 + 여백×2 만큼 하단 영역을 비워 둠 */
+        const val GAP_DP = 4
+    }
 
     private val consent: ConsentInformation = UserMessagingPlatform.getConsentInformation(activity)
     private val sdkStarted = AtomicBoolean(false)
@@ -37,6 +41,7 @@ class BannerAds(
     private var enabled = false
     private var bottomCssPx = 0
     private var imeOpen = false
+    private var failed = false
     private val density get() = activity.resources.displayMetrics.density
 
     /** 개인정보 옵션(유럽 등 동의가 필요한 지역)을 보여줘야 하는지 */
@@ -76,21 +81,23 @@ class BannerAds(
 
     private fun load() {
         if (!enabled || adView != null) return
-        val widthPx = container.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+        // 고정 배너 320x50 (화면 내용·설정 토글을 가리지 않게 작은 크기로 고정)
         val ad = AdView(activity).apply {
             adUnitId = unitId
-            setAdSize(AdSize.getLargeAnchoredAdaptiveBannerAdSize(activity, (widthPx / density).toInt()))
+            setAdSize(AdSize.BANNER)
             adListener = object : AdListener() {
-                override fun onAdLoaded() { report() }
+                override fun onAdLoaded() { failed = false; report() }
                 override fun onAdFailedToLoad(e: LoadAdError) {
                     Log.w(TAG, "load failed: ${e.code} ${e.message}")
+                    failed = true
                     report()
                 }
             }
         }
         adView = ad
-        container.addView(ad, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        container.addView(ad, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         applyPosition()
+        report() // 광고가 뜨기 전부터 자리를 확보 → 나중에 내용이 밀리거나 겹치지 않음
         ad.loadAd(AdRequest.Builder().build())
     }
 
@@ -111,7 +118,7 @@ class BannerAds(
     private fun applyPosition() {
         val ad = adView ?: return
         (ad.layoutParams as? FrameLayout.LayoutParams)?.let {
-            it.bottomMargin = (bottomCssPx * density).toInt()
+            it.bottomMargin = ((bottomCssPx + GAP_DP) * density).toInt()
             ad.layoutParams = it
         }
         ad.visibility = if (imeOpen) View.GONE else View.VISIBLE
@@ -119,8 +126,8 @@ class BannerAds(
 
     private fun report() {
         val ad = adView
-        val h = if (ad == null || imeOpen || ad.responseInfo == null) 0 else (ad.adSize?.getHeightInPixels(activity) ?: 0)
-        onHeight((h / density).toInt())
+        // 웹에 알려 주는 값 = 광고 영역 높이(CSS px): 50 + 위아래 여백. 광고가 없거나 실패하면 0
+        onHeight(if (ad == null || imeOpen || failed) 0 else AdSize.BANNER.height + GAP_DP * 2)
     }
 
     fun pause() = adView?.pause()
@@ -129,6 +136,7 @@ class BannerAds(
     fun destroy() {
         adView?.let { container.removeView(it); it.destroy() }
         adView = null
+        failed = false
         onHeight(0)
     }
 }

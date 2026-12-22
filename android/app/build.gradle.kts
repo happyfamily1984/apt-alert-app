@@ -20,7 +20,7 @@ android {
         applicationId = "com.aptalert.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = (System.getenv("VERSION_CODE") ?: "18").toInt()
+        versionCode = (System.getenv("VERSION_CODE") ?: "19").toInt()
         versionName = System.getenv("VERSION_NAME") ?: "1.5.0"
 
         // 기본 중계 서버 주소: 환경변수 PROXY_URL 또는 android/proxy.properties 의 url=
