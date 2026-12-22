@@ -138,6 +138,8 @@ a.card:active { background: var(--surface-2); }
 .deal:last-child { border-bottom: 0; }
 .deal.canceled { opacity: .55; }
 .deal.canceled .price { text-decoration: line-through; }
+.deal-share { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 8px; }
+.deal-share .btn { flex: 1; }
 
 .empty { text-align: center; color: var(--muted); padding: 40px 16px; }
 .spinner { width: 28px; height: 28px; margin: 40px auto; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }

@@ -1,4 +1,5 @@
 import { LEGAL, PRIVACY_SECTIONS, DISCLAIMER } from './legal.js';
+import { copyShareText, shareCardImage } from './share.js';
 // 아파트 실거래가 알리미 - 프런트엔드 (프레임워크 없는 SPA, 해시 라우팅)
 const TYPES = { trade: '매매', jeonse: '전세', monthly: '월세' };
 const $view = document.getElementById('view');
@@ -12,6 +13,14 @@ const store = {
 };
 let userId = store.get('userId');
 if (!userId) { userId = crypto.randomUUID(); store.set('userId', userId); }
+
+// PRO 게이팅 자리. 결제 연동(Play 인앱결제 pro_unlock 확인)은 클로드코드가 마무리한다.
+// 네이티브가 AndroidBridge.isPro()를 제공하면 그 값을, 아니면 로컬 플래그를 본다.
+function isPro() {
+  try { if (window.AndroidBridge?.isPro) return Boolean(window.AndroidBridge.isPro()); } catch { /* 브리지 없음 */ }
+  return store.get('proUnlocked') === '1';
+}
+const PRO_SHARE_MSG = 'PRO 기능이에요. PRO(2,900원 평생)에서는 실거래 문구 복사와 카드 이미지 공유, 신고 즉시 알림을 쓸 수 있어요.';
 
 // 안드로이드 앱 안에서는 서버 대신 네이티브 브리지(AndroidBridge)로 같은 API를 호출
 const bridge = window.AndroidBridge;
@@ -359,9 +368,22 @@ async function viewComplex(lawd, id, params) {
       <div class="section-title">최근 ${data.months}개월 추이</div>
       <div class="card">${chart(deals)}</div>
       <div class="section-title">실거래 내역 ${deals.length}건</div>
-      <div class="card">${deals.length ? deals.map((d) => dealRow(d, newKeys.has(d.key))).join('') : '<div class="meta">거래 내역이 없습니다</div>'}</div>
-      <p class="meta" style="margin:12px 4px">출처: 국토교통부 실거래가 공개시스템 · 계약 후 30일 이내 신고되므로 최근 거래는 계속 추가됩니다.${type === 'monthly' ? ' 월세는 보증금 / 월세(만원) 기준입니다.' : ''}</p>`;
+      <div class="card">${deals.length ? deals.map((d) => dealRow(d, newKeys.has(d.key))).join('') : '<div class="meta">거래 내역이 없습니다</div>'}</div>      <p class="meta" style="margin:12px 4px">출처: 국토교통부 실거래가 공개시스템 · 계약 후 30일 이내 신고되므로 최근 거래는 계속 추가됩니다.${type === 'monthly' ? ' 월세는 보증금 / 월세(만원) 기준입니다.' : ''}</p>`;
     $body.querySelectorAll('[data-area]').forEach((b) => (b.onclick = () => { area = b.dataset.area; draw(); }));
+    // PRO 공유: 문구 복사 / 카드 이미지
+    const shareComplex = { aptNm: complex.aptNm, regionName: complex.region?.fullName, umdNm: complex.umdNm };
+    $body.querySelectorAll('[data-share]').forEach((b) => (b.onclick = async () => {
+      if (!isPro()) { toast(PRO_SHARE_MSG); return; }
+      const d = deals.find((x) => x.key === b.dataset.key);
+      if (!d) return;
+      b.disabled = true;
+      try {
+        if (b.dataset.share === 'copy') { await copyShareText(d, shareComplex); toast('카톡에 붙여넣을 문구를 복사했어요'); }
+        else { const r = await shareCardImage(d, shareComplex); toast(r === 'shared' ? '카드 이미지를 공유했어요' : '카드 이미지를 저장했어요'); }
+      } catch (e) {
+        if (e.name !== 'AbortError') toast(e.message || '공유하지 못했어요');
+      } finally { b.disabled = false; }
+    }));
     if (focusKey) {
       const el = [...$body.querySelectorAll('[data-key]')].find((x) => x.dataset.key === focusKey);
       focusKey = '';
@@ -402,6 +424,10 @@ function dealRow(d, isNew = false) {
     <div class="price num" style="text-align:right">${d.type === 'monthly' ? `${won(d.deposit)}<small class="ir-rent" style="display:block">월 ${Number(d.monthlyRent).toLocaleString()}만</small>` : dealPrice(d)}</div>
     <div class="meta num">${m2(d.area)}㎡ (${pyeong(d.area)}평) · ${d.floor}층${d.dong ? ` · ${esc(d.dong)}동` : ''}</div>
     <div class="meta num" style="text-align:right">${Math.round((d.type === 'trade' ? d.price : d.deposit) / pyeong(d.area)).toLocaleString()}만/평</div>
+    <div class="deal-share">
+      <button class="btn small" data-share="copy" data-key="${esc(d.key)}">문구 복사${isPro() ? '' : ' · PRO'}</button>
+      <button class="btn small" data-share="card" data-key="${esc(d.key)}">카드 이미지${isPro() ? '' : ' · PRO'}</button>
+    </div>
   </div>`;
 }
 
