@@ -2,7 +2,7 @@
 export const LEGAL = {
   appName: '아파트 실거래가 알리미',
   effectiveDate: '2026년 12월 22일',
-  contactEmail: 'CONTACT_EMAIL',
+  contactEmail: 'happyfamily1984.3@gmail.com',
 };
 
 export const PRIVACY_SECTIONS = [

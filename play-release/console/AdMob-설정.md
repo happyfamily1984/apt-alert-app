@@ -1,6 +1,11 @@
-# AdMob 설정 (⚠️ 정식 출시 전 필수)
+# AdMob 설정
 
-지금 빌드는 Google 공식 **테스트 광고 ID**라서 수익이 나지 않아요. 아래 순서로 실제 ID를 넣고 다시 빌드하세요.
+✅ **적용 완료** — `android/ads.properties`
+```
+appId=ca-app-pub-7506800292724499~2997820429
+bannerId=ca-app-pub-7506800292724499/7324078243
+```
+ID를 바꿀 때만 아래 1~2단계를 참고하세요. **3단계(app-ads.txt)와 GDPR 메시지는 아직 남아 있어요.**
 
 ## 1. AdMob 앱·광고 단위 만들기
 1. https://admob.google.com 가입 (Play Console과 같은 Google 계정 권장) → 결제 정보·세금 정보 입력
@@ -21,11 +26,11 @@ bannerId=ca-app-pub-XXXXXXXXXXXXXXXX/ZZZZZZZZZZ
 ```bash
 cd android && ./gradlew bundleRelease   # → app/build/outputs/bundle/release/app-release.aab
 ```
-⚠️ 같은 versionCode(17)로 Play에 이미 올렸다면 `VERSION_CODE=18 VERSION_NAME=1.5.1 ./gradlew bundleRelease` 처럼 번호를 올려야 해요.
+⚠️ 같은 versionCode로 Play에 이미 올렸다면 `VERSION_CODE=19 VERSION_NAME=1.5.1 ./gradlew bundleRelease` 처럼 번호를 올려야 해요.
 
 ## 3. app-ads.txt (AdMob 판매자 인증, 권장)
 1. AdMob → **앱 → app-ads.txt** 에서 게시자 ID(`pub-XXXXXXXXXXXXXXXX`) 확인
-2. Cloudflare → Workers → `apt-alert` → Settings → Variables → **ADMOB_PUB_ID** = `pub-XXXXXXXXXXXXXXXX` 추가
+2. Cloudflare → Workers → `apt-alert` → Settings → Variables → **ADMOB_PUB_ID** = `pub-7506800292724499` 추가 (앱 ID 앞부분과 같은 게시자 ID)
 3. Play Console 스토어 등록정보 → **웹사이트** = `https://apt-alert.k-rebirth7-03a.workers.dev`
    → AdMob이 `https://apt-alert.k-rebirth7-03a.workers.dev/app-ads.txt` 를 확인함
 
