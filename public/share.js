@@ -80,67 +80,6 @@ function fitFont(ctx, text, maxWidth, startSize, weight = 700) {
   return size;
 }
 
-/** 단지명 해시 → 스카이라인 시드 (단지마다 다른 풍경, 같은 단지는 항상 같은 그림) */
-function seedFrom(str) {
-  let h = 2166136261;
-  for (const ch of String(str)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-function mulberry32(seed) {
-  let a = seed;
-  return () => {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/**
- * 아파트 스카이라인 실루엣을 직접 그린다 (외부 이미지 없음).
- * 뒤층은 옅게, 앞층은 진하게, 창문 불빛은 따뜻한 금빛으로 점등.
- */
-function drawSkyline(ctx, S, baseY, seed) {
-  const rand = mulberry32(seed);
-  const layers = [
-    { color: 'rgba(58,74,110,0.55)', minH: 170, maxH: 295, winAlpha: 0.35, litRatio: 0.22 },
-    { color: '#0a0f1c', minH: 120, maxH: 240, winAlpha: 0.95, litRatio: 0.38 },
-  ];
-  for (const layer of layers) {
-    let x = -20;
-    while (x < S + 20) {
-      const w = 78 + rand() * 92;
-      const h = layer.minH + rand() * (layer.maxH - layer.minH);
-      const top = baseY - h;
-      ctx.fillStyle = layer.color;
-      ctx.fillRect(x, top, w, h + 4);
-      // 옥탑·안테나
-      if (rand() < 0.5) ctx.fillRect(x + w * 0.32, top - 16, w * 0.36, 16);
-      if (rand() < 0.3) {
-        ctx.fillRect(x + w / 2 - 1.5, top - 52, 3, 52);
-        ctx.fillStyle = 'rgba(255,120,110,0.9)';
-        ctx.beginPath(); ctx.arc(x + w / 2, top - 56, 4, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = layer.color;
-      }
-      // 창문 불빛
-      const cols = Math.max(2, Math.floor(w / 26));
-      const rows = Math.max(3, Math.floor(h / 34));
-      const cw = w / cols, ch = h / rows;
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          if (rand() > layer.litRatio) continue;
-          const warm = rand();
-          ctx.fillStyle = warm < 0.72
-            ? `rgba(255,205,130,${(0.45 + rand() * 0.55) * layer.winAlpha})`
-            : `rgba(210,228,255,${(0.4 + rand() * 0.5) * layer.winAlpha})`;
-          ctx.fillRect(x + c * cw + cw * 0.28, top + r * ch + ch * 0.3, cw * 0.44, ch * 0.4);
-        }
-      }
-      x += w + 6 + rand() * 22;
-    }
-  }
-}
-
 /** 평당가 문구. 매매 '평당 4,788만원', 전세 '평당 전세금 …', 월세 '평당 월세 …' */
 function pyeongPriceText(d) {
   const pyeong = Number(d.area) / 3.3058;
@@ -151,12 +90,29 @@ function pyeongPriceText(d) {
   return `평당 월세 ${per}만원`;
 }
 
+// 히어로 사진은 한 번만 불러 캐시한다. 실패하면 null → 딥다크 그라데이션 폴백.
+let heroPromise = null;
+function loadHeroImage() {
+  if (!heroPromise) {
+    heroPromise = new Promise((resolve) => {
+      try {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = 'img/share-hero.jpg';
+      } catch { resolve(null); }
+    });
+  }
+  return heroPromise;
+}
+
 /**
  * 1080x1080 카드뉴스를 canvas에 그린다.
- * 딥다크 밤하늘 + 아파트 스카이라인 히어로(직접 그림) + 골드 금액, 앱 이름 워터마크 포함.
- * @returns {HTMLCanvasElement} 전달받은 canvas (없으면 새로 만든다)
+ * 황혼 서울 히어로 사진 + 어둡게 깔리는 오버레이 + 하단 글래스 패널, 골드 금액, 앱 이름 워터마크.
+ * @param {object} [heroImg] 미리 불러온 히어로 이미지 (테스트·렌더링용). 없으면 img/share-hero.jpg를 불러온다.
+ * @returns {Promise<HTMLCanvasElement>} 전달받은 canvas (없으면 새로 만든다)
  */
-export function drawShareCard(d, complex = {}, canvas) {
+export async function drawShareCard(d, complex = {}, canvas, heroImg) {
   const S = 1080;
   const cv = canvas || document.createElement('canvas');
   cv.width = S;
@@ -166,149 +122,184 @@ export function drawShareCard(d, complex = {}, canvas) {
   const place = [complex.regionName, complex.umdNm || d.umdNm].filter(Boolean).join(' ');
   const family = `'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif`;
 
-  // 배경: 밤하늘 그라데이션 + 골드 글로우 + 달
-  const bg = ctx.createLinearGradient(0, 0, 0, S);
-  bg.addColorStop(0, '#05070d');
-  bg.addColorStop(0.45, '#0b1220');
-  bg.addColorStop(0.78, '#16223c');
-  bg.addColorStop(1, '#0a0f1c');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, S, S);
-  const glow = ctx.createRadialGradient(S * 0.84, S * 0.1, 0, S * 0.84, S * 0.1, 600);
-  glow.addColorStop(0, 'rgba(232,207,150,0.32)');
-  glow.addColorStop(1, 'rgba(232,207,150,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, S, S);
-  // 별
-  const starRand = mulberry32(seedFrom(name) ^ 0x9e3779b9);
-  for (let i = 0; i < 90; i++) {
-    ctx.fillStyle = `rgba(255,255,255,${0.12 + starRand() * 0.5})`;
-    ctx.beginPath();
-    ctx.arc(starRand() * S, starRand() * S * 0.52, starRand() * 1.8 + 0.6, 0, Math.PI * 2);
-    ctx.fill();
+  // 배경: 히어로 사진 (cover) 또는 딥다크 그라데이션 폴백
+  const hero = heroImg !== undefined ? heroImg : await loadHeroImage();
+  if (hero) {
+    const scale = Math.max(S / hero.width, S / hero.height);
+    const w = hero.width * scale, h = hero.height * scale;
+    ctx.drawImage(hero, (S - w) / 2, (S - h) / 2, w, h);
+  } else {
+    const bg = ctx.createLinearGradient(0, 0, 0, S);
+    bg.addColorStop(0, '#05070d');
+    bg.addColorStop(0.5, '#0e1830');
+    bg.addColorStop(1, '#0a0f1c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, S, S);
+    const glow = ctx.createRadialGradient(S * 0.82, S * 0.12, 0, S * 0.82, S * 0.12, 620);
+    glow.addColorStop(0, 'rgba(232,207,150,0.28)');
+    glow.addColorStop(1, 'rgba(232,207,150,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, S, S);
   }
-  // 초승달
-  ctx.fillStyle = '#f3dfae';
-  ctx.beginPath(); ctx.arc(S - 292, 158, 42, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#0a101d';
-  ctx.beginPath(); ctx.arc(S - 265, 140, 38, 0, Math.PI * 2); ctx.fill();
 
-  const left = 76;
+  // 오버레이: 상단 하늘은 글자용으로 어둡게, 중간 사진은 살리고, 하단은 패널 뒤로 깊게
+  const overlay = ctx.createLinearGradient(0, 0, 0, S);
+  overlay.addColorStop(0, 'rgba(4,7,14,0.72)');
+  overlay.addColorStop(0.38, 'rgba(4,7,14,0.42)');
+  overlay.addColorStop(0.62, 'rgba(4,7,14,0.18)');
+  overlay.addColorStop(0.82, 'rgba(4,7,14,0.55)');
+  overlay.addColorStop(1, 'rgba(4,7,14,0.88)');
+  ctx.fillStyle = overlay;
+  ctx.fillRect(0, 0, S, S);
+  // 좌측 비네트 (글자 뒤 대비 보강)
+  const side = ctx.createLinearGradient(0, 0, S * 0.85, 0);
+  side.addColorStop(0, 'rgba(4,7,14,0.38)');
+  side.addColorStop(1, 'rgba(4,7,14,0)');
+  ctx.fillStyle = side;
+  ctx.fillRect(0, 0, S, S * 0.66);
+
+  const left = 72;
   const maxW = S - left * 2;
   ctx.textBaseline = 'top';
+  const textShadow = () => { ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 4; };
+  const noShadow = () => { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; };
 
   // 상단: 실거래 소식 + 거래 종류 배지
+  textShadow();
   ctx.fillStyle = '#d9b46a';
-  ctx.font = `700 38px ${family}`;
-  ctx.fillText('실거래 소식', left, 76);
+  ctx.font = `700 37px ${family}`;
+  ctx.fillText('실거래 소식', left, 70);
   const badge = `${SHARE_TYPES[d.type] || ''}${d.canceled ? ' · 해제' : ''}`;
-  ctx.font = `700 36px ${family}`;
+  ctx.font = `700 35px ${family}`;
   const bw = ctx.measureText(badge).width + 52;
-  roundRect(ctx, S - left - bw, 66, bw, 66, 33);
-  ctx.fillStyle = d.canceled ? 'rgba(255,120,110,0.14)' : 'rgba(217,180,106,0.16)';
+  noShadow();
+  roundRect(ctx, S - left - bw, 60, bw, 64, 32);
+  ctx.fillStyle = d.canceled ? 'rgba(90,26,24,0.55)' : 'rgba(10,14,24,0.45)';
   ctx.fill();
-  ctx.strokeStyle = d.canceled ? 'rgba(255,140,130,0.65)' : 'rgba(217,180,106,0.65)';
+  ctx.strokeStyle = d.canceled ? 'rgba(255,140,130,0.8)' : 'rgba(217,180,106,0.85)';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = d.canceled ? '#ffb3ab' : '#e8cf96';
-  ctx.fillText(badge, S - left - bw + 26, 80);
+  ctx.fillText(badge, S - left - bw + 26, 74);
 
-  // 단지명 · 위치
+  // 단지명 · 위치 (어두운 하늘 영역)
+  textShadow();
   ctx.fillStyle = '#ffffff';
-  const nameSize = fitFont(ctx, name, maxW - 150, 96, 800);
-  ctx.fillText(name, left, 168);
-  let y = 168 + nameSize + 22;
+  const nameSize = fitFont(ctx, name, maxW - 170, 94, 800);
+  ctx.fillText(name, left, 156);
+  let y = 156 + nameSize + 20;
   if (place) {
-    ctx.fillStyle = 'rgba(255,255,255,0.62)';
-    ctx.font = `500 40px ${family}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.font = `500 39px ${family}`;
     ctx.fillText(place, left, y);
-    y += 62;
+    y += 60;
   }
 
   // 골드 구분선
-  const line = ctx.createLinearGradient(left, 0, left + 180, 0);
+  noShadow();
+  const line = ctx.createLinearGradient(left, 0, left + 190, 0);
   line.addColorStop(0, '#d9b46a');
   line.addColorStop(1, 'rgba(217,180,106,0)');
   ctx.fillStyle = line;
-  ctx.fillRect(left, y + 14, 180, 5);
-  y += 52;
+  ctx.fillRect(left, y + 16, 190, 5);
+  y += 54;
 
   // 금액 (골드 그라데이션, 가장 크게) + 평당가 칩
+  textShadow();
   const amount = dealAmountText(d);
-  const amtSize = fitFont(ctx, amount, maxW, 122, 800);
+  const amtSize = fitFont(ctx, amount, maxW, 120, 800);
   const gold = ctx.createLinearGradient(left, y, left, y + amtSize);
-  gold.addColorStop(0, '#f6e3b4');
+  gold.addColorStop(0, '#f8e7bc');
   gold.addColorStop(0.55, '#e8cf96');
-  gold.addColorStop(1, '#c9a227');
+  gold.addColorStop(1, '#cfa93a');
   ctx.fillStyle = gold;
   ctx.fillText(amount, left, y);
-  y += amtSize + 30;
+  y += amtSize + 28;
+  noShadow();
 
   const per = pyeongPriceText(d);
   if (per) {
-    ctx.font = `700 38px ${family}`;
+    ctx.font = `700 37px ${family}`;
     const pw = ctx.measureText(per).width + 48;
-    roundRect(ctx, left, y, pw, 64, 32);
-    ctx.fillStyle = 'rgba(217,180,106,0.14)';
+    roundRect(ctx, left, y, pw, 62, 31);
+    ctx.fillStyle = 'rgba(10,14,24,0.5)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(217,180,106,0.5)';
+    ctx.strokeStyle = 'rgba(217,180,106,0.65)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#e8cf96';
-    ctx.fillText(per, left + 24, y + 12);
-    y += 88;
+    ctx.fillText(per, left + 24, y + 11);
   }
 
-  // 상세 칩: 면적 · 층/동 · 계약일 (넘치면 다음 줄로)
+  // 하단 글래스 패널: 상세 칩 + 출처·참고용·워터마크
+  const panelX = 48, panelW = S - 96, panelH = 340, panelY = S - 44 - panelH;
+  roundRect(ctx, panelX, panelY, panelW, panelH, 36);
+  ctx.fillStyle = 'rgba(7,11,20,0.66)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(217,180,106,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // 패널 상단 골드 하이라이트
+  const hl = ctx.createLinearGradient(panelX, 0, panelX + panelW, 0);
+  hl.addColorStop(0, 'rgba(217,180,106,0)');
+  hl.addColorStop(0.5, 'rgba(232,207,150,0.75)');
+  hl.addColorStop(1, 'rgba(217,180,106,0)');
+  ctx.fillStyle = hl;
+  ctx.fillRect(panelX + 60, panelY, panelW - 120, 2);
+
+  const px = panelX + 40;
+  const pMax = panelX + panelW - 40;
+  let py = panelY + 34;
+
   const chips = [
     areaText(d),
     `${d.floor}층${d.dong ? ` · ${d.dong}동` : ''}`,
     `계약일 ${dateText(d.date)}${d.dealingGbn ? ` · ${d.dealingGbn}` : ''}`,
   ];
-  ctx.font = `600 36px ${family}`;
-  let cx = left;
+  ctx.font = `600 35px ${family}`;
+  let cx = px;
   for (const chip of chips) {
     const cw = ctx.measureText(chip).width + 44;
-    if (cx + cw > S - left && cx > left) { cx = left; y += 78; }
-    roundRect(ctx, cx, y, cw, 62, 31);
-    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    if (cx + cw > pMax && cx > px) { cx = px; py += 76; }
+    roundRect(ctx, cx, py, cw, 60, 30);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fillText(chip, cx + 22, y + 12);
-    cx += cw + 16;
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillText(chip, cx + 22, py + 11);
+    cx += cw + 14;
   }
+  py += 88;
 
-  // 스카이라인 히어로 (하단)
-  drawSkyline(ctx, S, S, seedFrom(name));
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(pMax, py);
+  ctx.stroke();
+  py += 26;
 
-  // 하단 가독성 그라데이션 + 출처·참고용·워터마크
-  const fade = ctx.createLinearGradient(0, S - 300, 0, S);
-  fade.addColorStop(0, 'rgba(3,5,10,0)');
-  fade.addColorStop(0.55, 'rgba(3,5,10,0.72)');
-  fade.addColorStop(1, 'rgba(3,5,10,0.94)');
-  ctx.fillStyle = fade;
-  ctx.fillRect(0, S - 300, S, 300);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.66)';
-  ctx.font = `500 33px ${family}`;
-  ctx.fillText(`출처: ${SHARE_SOURCE}`, left, S - 148);
-  ctx.fillStyle = 'rgba(255,255,255,0.5)';
-  ctx.font = `500 30px ${family}`;
-  ctx.fillText(`※ ${SHARE_DISCLAIMER}`, left, S - 100);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.font = `500 32px ${family}`;
+  ctx.fillText(`출처: ${SHARE_SOURCE}`, px, py);
+  // 앱 이름 워터마크는 출처 줄 오른쪽에 (참고용 문구와 겹치지 않게)
   ctx.fillStyle = '#d9b46a';
-  ctx.font = `800 36px ${family}`;
+  ctx.font = `800 34px ${family}`;
   const appW = ctx.measureText(APP_NAME).width;
-  ctx.fillText(APP_NAME, S - left - appW, S - 62);
+  ctx.fillText(APP_NAME, pMax - appW, py - 2);
+  py += 48;
+  ctx.fillStyle = 'rgba(255,255,255,0.52)';
+  ctx.font = `500 29px ${family}`;
+  ctx.fillText(`※ ${SHARE_DISCLAIMER}`, px, py);
 
   return cv;
 }
 
-/** 카드 이미지를 PNG Blob으로 반환 */
-export function shareCardBlob(d, complex = {}) {
-  const cv = drawShareCard(d, complex);
+/** 카드 이미지를 PNG Blob으로 반환 (히어로 이미지 로드까지 기다린다) */
+export async function shareCardBlob(d, complex = {}) {
+  const cv = await drawShareCard(d, complex);
   return new Promise((resolve, reject) => {
     cv.toBlob((b) => (b ? resolve(b) : reject(new Error('카드 이미지를 만들지 못했습니다'))), 'image/png');
   });
