@@ -80,11 +80,39 @@ function fitFont(ctx, text, maxWidth, startSize, weight = 700) {
   return size;
 }
 
+/** 평당가 문구. 매매 '평당 4,788만원', 전세 '평당 전세금 …', 월세 '평당 월세 …' */
+function pyeongPriceText(d) {
+  const pyeong = Number(d.area) / 3.3058;
+  if (!pyeong || !isFinite(pyeong)) return '';
+  if (d.type === 'trade') return `평당 ${formatManwonKo(d.price / pyeong)}`;
+  if (d.type === 'jeonse') return `평당 전세금 ${formatManwonKo(d.deposit / pyeong)}`;
+  const per = (Number(d.monthlyRent || 0) / pyeong).toFixed(1);
+  return `평당 월세 ${per}만원`;
+}
+
+// 히어로 사진은 한 번만 불러 캐시한다. 실패하면 null → 딥다크 그라데이션 폴백.
+let heroPromise = null;
+function loadHeroImage() {
+  if (!heroPromise) {
+    heroPromise = new Promise((resolve) => {
+      try {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = 'img/share-hero.jpg';
+      } catch { resolve(null); }
+    });
+  }
+  return heroPromise;
+}
+
 /**
- * 1080x1080 카드뉴스를 canvas에 그린다. 딥다크·글래스·골드 포인트, 앱 이름 워터마크 포함.
- * @returns {HTMLCanvasElement} 전달받은 canvas (없으면 새로 만든다)
+ * 1080x1080 카드뉴스를 canvas에 그린다.
+ * 황혼 서울 히어로 사진 + 어둡게 깔리는 오버레이 + 하단 글래스 패널, 골드 금액, 앱 이름 워터마크.
+ * @param {object} [heroImg] 미리 불러온 히어로 이미지 (테스트·렌더링용). 없으면 img/share-hero.jpg를 불러온다.
+ * @returns {Promise<HTMLCanvasElement>} 전달받은 canvas (없으면 새로 만든다)
  */
-export function drawShareCard(d, complex = {}, canvas) {
+export async function drawShareCard(d, complex = {}, canvas, heroImg) {
   const S = 1080;
   const cv = canvas || document.createElement('canvas');
   cv.width = S;
@@ -92,94 +120,188 @@ export function drawShareCard(d, complex = {}, canvas) {
   const ctx = cv.getContext('2d');
   const name = complex.aptNm || d.aptNm || '아파트';
   const place = [complex.regionName, complex.umdNm || d.umdNm].filter(Boolean).join(' ');
+  const family = `'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif`;
 
-  // 배경: 딥다크 그라데이션 + 골드 글로우
-  const bg = ctx.createLinearGradient(0, 0, S, S);
-  bg.addColorStop(0, '#060709');
-  bg.addColorStop(0.55, '#0d1320');
-  bg.addColorStop(1, '#131a2c');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, S, S);
-  const glow = ctx.createRadialGradient(S * 0.82, S * 0.12, 0, S * 0.82, S * 0.12, 560);
-  glow.addColorStop(0, 'rgba(217,180,106,0.35)');
-  glow.addColorStop(1, 'rgba(217,180,106,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, S, S);
-
-  // 글래스 카드
-  roundRect(ctx, 64, 64, S - 128, S - 128, 48);
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(217,180,106,0.45)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  const left = 128;
-  const maxW = S - 256;
-  ctx.textBaseline = 'top';
-
-  // 상단: 실거래 소식 + 거래 종류 배지
-  ctx.fillStyle = '#d9b46a';
-  ctx.font = `700 40px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-  ctx.fillText('실거래 소식', left, 132);
-  const badge = `${SHARE_TYPES[d.type] || ''}${d.canceled ? ' · 해제' : ''}`;
-  ctx.font = `700 36px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-  const bw = ctx.measureText(badge).width + 48;
-  roundRect(ctx, S - 128 - bw, 124, bw, 64, 32);
-  ctx.fillStyle = 'rgba(217,180,106,0.16)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(217,180,106,0.6)';
-  ctx.stroke();
-  ctx.fillStyle = '#e8cf96';
-  ctx.fillText(badge, S - 128 - bw + 24, 138);
-
-  // 단지명 · 위치
-  ctx.fillStyle = '#ffffff';
-  fitFont(ctx, name, maxW, 84, 800);
-  ctx.fillText(name, left, 224);
-  if (place) {
-    ctx.fillStyle = 'rgba(255,255,255,0.62)';
-    ctx.font = `500 40px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-    ctx.fillText(place, left, 336);
+  // 배경: 히어로 사진 (cover) 또는 딥다크 그라데이션 폴백
+  const hero = heroImg !== undefined ? heroImg : await loadHeroImage();
+  if (hero) {
+    const scale = Math.max(S / hero.width, S / hero.height);
+    const w = hero.width * scale, h = hero.height * scale;
+    ctx.drawImage(hero, (S - w) / 2, (S - h) / 2, w, h);
+  } else {
+    const bg = ctx.createLinearGradient(0, 0, 0, S);
+    bg.addColorStop(0, '#05070d');
+    bg.addColorStop(0.5, '#0e1830');
+    bg.addColorStop(1, '#0a0f1c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, S, S);
+    const glow = ctx.createRadialGradient(S * 0.82, S * 0.12, 0, S * 0.82, S * 0.12, 620);
+    glow.addColorStop(0, 'rgba(232,207,150,0.28)');
+    glow.addColorStop(1, 'rgba(232,207,150,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, S, S);
   }
 
-  // 금액 (골드, 가장 크게)
-  const amount = dealAmountText(d);
-  ctx.fillStyle = '#e8cf96';
-  fitFont(ctx, amount, maxW, 108, 800);
-  ctx.fillText(amount, left, 448);
+  // 오버레이: 상단 하늘은 글자용으로 어둡게, 중간 사진은 살리고, 하단은 패널 뒤로 깊게
+  const overlay = ctx.createLinearGradient(0, 0, 0, S);
+  overlay.addColorStop(0, 'rgba(4,7,14,0.72)');
+  overlay.addColorStop(0.38, 'rgba(4,7,14,0.42)');
+  overlay.addColorStop(0.62, 'rgba(4,7,14,0.18)');
+  overlay.addColorStop(0.82, 'rgba(4,7,14,0.55)');
+  overlay.addColorStop(1, 'rgba(4,7,14,0.88)');
+  ctx.fillStyle = overlay;
+  ctx.fillRect(0, 0, S, S);
+  // 좌측 비네트 (글자 뒤 대비 보강)
+  const side = ctx.createLinearGradient(0, 0, S * 0.85, 0);
+  side.addColorStop(0, 'rgba(4,7,14,0.38)');
+  side.addColorStop(1, 'rgba(4,7,14,0)');
+  ctx.fillStyle = side;
+  ctx.fillRect(0, 0, S, S * 0.66);
 
-  // 상세 정보
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  ctx.font = `600 46px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-  ctx.fillText(`${areaText(d)} · ${d.floor}층${d.dong ? ` · ${d.dong}동` : ''}`, left, 616);
-  ctx.fillStyle = 'rgba(255,255,255,0.62)';
-  ctx.font = `500 42px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-  ctx.fillText(`계약일 ${dateText(d.date)}${d.dealingGbn ? ` · ${d.dealingGbn}` : ''}`, left, 692);
+  const left = 72;
+  const maxW = S - left * 2;
+  ctx.textBaseline = 'top';
+  const textShadow = () => { ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 4; };
+  const noShadow = () => { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; };
 
-  // 구분선 + 출처·참고용·워터마크
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(left, 800);
-  ctx.lineTo(S - 128, 800);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.font = `500 34px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-  ctx.fillText(`출처: ${SHARE_SOURCE}`, left, 836);
-  ctx.fillText(`※ ${SHARE_DISCLAIMER}`, left, 890);
+  // 상단: 실거래 소식 + 거래 종류 배지
+  textShadow();
   ctx.fillStyle = '#d9b46a';
-  ctx.font = `800 38px 'Pretendard', 'Apple SD Gothic Neo', sans-serif`;
-  ctx.fillText(APP_NAME, left, 952);
+  ctx.font = `700 37px ${family}`;
+  ctx.fillText('실거래 소식', left, 70);
+  const badge = `${SHARE_TYPES[d.type] || ''}${d.canceled ? ' · 해제' : ''}`;
+  ctx.font = `700 35px ${family}`;
+  const bw = ctx.measureText(badge).width + 52;
+  noShadow();
+  roundRect(ctx, S - left - bw, 60, bw, 64, 32);
+  ctx.fillStyle = d.canceled ? 'rgba(90,26,24,0.55)' : 'rgba(10,14,24,0.45)';
+  ctx.fill();
+  ctx.strokeStyle = d.canceled ? 'rgba(255,140,130,0.8)' : 'rgba(217,180,106,0.85)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = d.canceled ? '#ffb3ab' : '#e8cf96';
+  ctx.fillText(badge, S - left - bw + 26, 74);
+
+  // 단지명 · 위치 (어두운 하늘 영역)
+  textShadow();
+  ctx.fillStyle = '#ffffff';
+  const nameSize = fitFont(ctx, name, maxW - 170, 94, 800);
+  ctx.fillText(name, left, 156);
+  let y = 156 + nameSize + 20;
+  if (place) {
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.font = `500 39px ${family}`;
+    ctx.fillText(place, left, y);
+    y += 60;
+  }
+
+  // 골드 구분선
+  noShadow();
+  const line = ctx.createLinearGradient(left, 0, left + 190, 0);
+  line.addColorStop(0, '#d9b46a');
+  line.addColorStop(1, 'rgba(217,180,106,0)');
+  ctx.fillStyle = line;
+  ctx.fillRect(left, y + 16, 190, 5);
+  y += 54;
+
+  // 금액 (골드 그라데이션, 가장 크게) + 평당가 칩
+  textShadow();
+  const amount = dealAmountText(d);
+  const amtSize = fitFont(ctx, amount, maxW, 120, 800);
+  const gold = ctx.createLinearGradient(left, y, left, y + amtSize);
+  gold.addColorStop(0, '#f8e7bc');
+  gold.addColorStop(0.55, '#e8cf96');
+  gold.addColorStop(1, '#cfa93a');
+  ctx.fillStyle = gold;
+  ctx.fillText(amount, left, y);
+  y += amtSize + 28;
+  noShadow();
+
+  const per = pyeongPriceText(d);
+  if (per) {
+    ctx.font = `700 37px ${family}`;
+    const pw = ctx.measureText(per).width + 48;
+    roundRect(ctx, left, y, pw, 62, 31);
+    ctx.fillStyle = 'rgba(10,14,24,0.5)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(217,180,106,0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#e8cf96';
+    ctx.fillText(per, left + 24, y + 11);
+  }
+
+  // 하단 글래스 패널: 상세 칩 + 출처·참고용·워터마크
+  const panelX = 48, panelW = S - 96, panelH = 340, panelY = S - 44 - panelH;
+  roundRect(ctx, panelX, panelY, panelW, panelH, 36);
+  ctx.fillStyle = 'rgba(7,11,20,0.66)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(217,180,106,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // 패널 상단 골드 하이라이트
+  const hl = ctx.createLinearGradient(panelX, 0, panelX + panelW, 0);
+  hl.addColorStop(0, 'rgba(217,180,106,0)');
+  hl.addColorStop(0.5, 'rgba(232,207,150,0.75)');
+  hl.addColorStop(1, 'rgba(217,180,106,0)');
+  ctx.fillStyle = hl;
+  ctx.fillRect(panelX + 60, panelY, panelW - 120, 2);
+
+  const px = panelX + 40;
+  const pMax = panelX + panelW - 40;
+  let py = panelY + 34;
+
+  const chips = [
+    areaText(d),
+    `${d.floor}층${d.dong ? ` · ${d.dong}동` : ''}`,
+    `계약일 ${dateText(d.date)}${d.dealingGbn ? ` · ${d.dealingGbn}` : ''}`,
+  ];
+  ctx.font = `600 35px ${family}`;
+  let cx = px;
+  for (const chip of chips) {
+    const cw = ctx.measureText(chip).width + 44;
+    if (cx + cw > pMax && cx > px) { cx = px; py += 76; }
+    roundRect(ctx, cx, py, cw, 60, 30);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillText(chip, cx + 22, py + 11);
+    cx += cw + 14;
+  }
+  py += 88;
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(pMax, py);
+  ctx.stroke();
+  py += 26;
+
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.font = `500 32px ${family}`;
+  ctx.fillText(`출처: ${SHARE_SOURCE}`, px, py);
+  // 앱 이름 워터마크는 출처 줄 오른쪽에 (참고용 문구와 겹치지 않게)
+  ctx.fillStyle = '#d9b46a';
+  ctx.font = `800 34px ${family}`;
+  const appW = ctx.measureText(APP_NAME).width;
+  ctx.fillText(APP_NAME, pMax - appW, py - 2);
+  py += 48;
+  ctx.fillStyle = 'rgba(255,255,255,0.52)';
+  ctx.font = `500 29px ${family}`;
+  ctx.fillText(`※ ${SHARE_DISCLAIMER}`, px, py);
 
   return cv;
 }
 
-/** 카드 이미지를 PNG Blob으로 반환 */
+/** 카드 이미지를 PNG Blob으로 반환 (히어로 이미지 로드까지 기다린다) */
 export async function shareCardBlob(d, complex = {}) {
   // canvas는 글꼴이 로드되기 전이면 기본 글꼴로 그리므로 Pretendard를 먼저 불러 둔다
   try { await Promise.all(['500', '600', '700', '800'].map((w) => document.fonts?.load(`${w} 40px Pretendard`))); } catch { /* 무시 */ }
-  const cv = drawShareCard(d, complex);
+  const cv = await drawShareCard(d, complex);
   return new Promise((resolve, reject) => {
     cv.toBlob((b) => (b ? resolve(b) : reject(new Error('카드 이미지를 만들지 못했습니다'))), 'image/png');
   });
