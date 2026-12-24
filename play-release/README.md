@@ -21,7 +21,7 @@ play-release/
 | 항목 | 값 |
 |---|---|
 | 패키지 | `com.aptalert.app` |
-| 버전 | **1.5.0 (versionCode 19)** · targetSdk 36 |
+| 버전 | **1.5.1 (versionCode 20)** · targetSdk 36 — 최신 파일은 `v1.5.1/` (fragment 1.9.2, 오래된 SDK 경고 대응) |
 | 서명 | 업로드 키 `aptalert` · SHA-256 `68:B8:EC:7F:0D:F4:05:76:37:BB:DD:7A:52:1E:3B:7D:38:1E:24:95:D2:D0:12:73:64:DA:5B:33:2A:77:A3:FA` |
 | 결제 | Google Play Billing Library 8.3.0 · 관리형 상품 `pro_unlock` |
 | 광고 | Google Mobile Ads SDK 25.6.0 (적응형 배너) + UMP 3.2.0 (동의 관리) |

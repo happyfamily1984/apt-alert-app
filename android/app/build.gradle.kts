@@ -20,8 +20,8 @@ android {
         applicationId = "com.aptalert.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = (System.getenv("VERSION_CODE") ?: "19").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.5.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "20").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "1.5.1"
 
         // 기본 중계 서버 주소: 환경변수 PROXY_URL 또는 android/proxy.properties 의 url=
         val proxyProps = Properties().apply {
@@ -93,6 +93,12 @@ val copyWebAssets by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild") { dependsOn(copyWebAssets) }
 
+configurations.all {
+    resolutionStrategy {
+        force("androidx.fragment:fragment:1.9.2")
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
@@ -103,6 +109,8 @@ dependencies {
     // 무료 버전 광고 (AdMob) + 동의 관리(UMP)
     implementation("com.google.android.gms:play-services-ads:25.6.0")
     implementation("com.google.android.ump:user-messaging-platform:3.2.0")
+    // Play Console '오래된 SDK' 경고 대응: play-services-basement(결제·광고 SDK)가 끌어오는 fragment 1.1.0 → 1.9.2
+    implementation("androidx.fragment:fragment:1.9.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
